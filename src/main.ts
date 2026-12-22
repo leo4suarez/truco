@@ -118,7 +118,6 @@ for (const [event, amount] of [["pointerenter", 1], ["pointerdown", 1.9], ["poin
 const hud = new Hud({
   leave: () => leave(),
   undo: () => undo(),
-  redo: () => void game?.redo(),
   add: (side) => void game?.add(side),
   looks: (opener) => showLooks(opener),
   edit: (opener) => edit(opener),
@@ -683,7 +682,7 @@ function frame(response: number): void {
   } else {
     const { area } = layout;
     const side = Math.max(16, w * 0.022);
-    // En el teléfono parado los botones van al lado del mazo, no arriba de la mesa.
+    // Los botones sólo se ven con el teléfono acostado.
     const edge = 8 + unsafe("arriba");
     const insets = { top: wide ? 40 : narrow ? edge : 66, right: side + panel, bottom: Math.max(22, unsafe("abajo")), left: side };
     // Más zoom es menos distancia, sin moverse del centro de la mesa.

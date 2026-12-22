@@ -16,8 +16,6 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
 }
 
 const ICONS = {
-  undo: '<path d="M4 9h9.5a5.5 5.5 0 0 1 0 11H8"/><path d="M8 4.5 3.5 9 8 13.5"/>',
-  redo: '<path d="M20 9h-9.5a5.5 5.5 0 0 0 0 11H16"/><path d="M16 4.5 20.5 9 16 13.5"/>',
   music: '<path d="M9 17.5V5.2l10-2v12.3"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/>',
   sound: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/>',
   down: '<path d="m6 9.5 6 6 6-6"/>',

@@ -61,11 +61,11 @@ mazo va arriba, al medio, y la radio arriba a la derecha.
 los nombres, y el resultado que se escribe con lapicera. Abajo quedan *Revancha*, *Salir* y deshacer
 el último punto, que se pueden tocar sin esperar.
 
-**Corregir.** *Deshacer* (`Z`) y rehacer (`Mayús+Z`) andan siempre, incluso después de
-una quema o de ganar. Arrastrar el último fósforo al otro lado le pasa el punto;
-llevarlo a la caja lo saca. `←` y `→` anotan desde el teclado. Lo que se deshace se corre por la mesa
-y cae en el cenicero de vidrio; tocarlo también deshace, y se le puede soltar un fósforo adentro.
-Al rehacer, el fósforo vuelve de ahí.
+**Corregir.** Tocar el cenicero de vidrio deshace lo último: el fósforo se corre por la mesa y cae
+adentro. Anda siempre, incluso después de una quema. También se le puede soltar un fósforo. Arrastrar
+el último al otro lado le pasa el punto; llevarlo a la caja lo saca. Con el teclado, `Z` deshace,
+`Mayús+Z` rehace (y el fósforo vuelve del cenicero) y `←` y `→` anotan. No hay botones de deshacer ni
+de rehacer; para los lectores de pantalla queda uno escondido, *Deshacer el último punto*.
 
 **Acomodar la mesa.** Durante la partida, manteniendo apretada un instante una caja, la radio, el
 mazo o el cenicero se levanta y se lleva a otro lado; con `R` apretada gira. El mantel de los costados se

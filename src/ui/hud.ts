@@ -4,7 +4,6 @@ import { HOLD_TO_EDIT, onHold } from "./hold.ts";
 export interface HudHooks {
   leave(): void;
   undo(): void;
-  redo(): void;
   add(side: 0 | 1): void;
   looks(opener: HTMLElement): void;
   /** Estética apretado un rato largo. */
@@ -13,11 +12,9 @@ export interface HudHooks {
   music(): void;
 }
 
-/** Barra de la partida. Deshacer va al medio y con nombre: es lo que más apuro da encontrar. */
+/** Barra de la partida. Se anota tocando la mesa y se deshace con el cenicero: acá quedan salir, el sonido y la estética. */
 export class Hud {
   readonly el: HTMLElement;
-  readonly undo: HTMLButtonElement;
-  readonly redo: HTMLButtonElement;
   /** En pantallas grandes y en el teléfono parado son cosas de la mesa: el botón sólo aparece con el teclado. */
   readonly looks: HTMLButtonElement;
   readonly music: HTMLButtonElement;
@@ -26,7 +23,9 @@ export class Hud {
   #hint = h("p", { class: "hint" });
   #hintText = "";
   #live = h("p", { class: "oculto", role: "status" });
+  /** Lo mismo que tocando la mesa, para el teclado y los lectores de pantalla. */
   #add: [HTMLButtonElement, HTMLButtonElement];
+  #undo: HTMLButtonElement;
 
   constructor(hooks: HudHooks) {
     const button = (props: Record<string, unknown>, onClick: (el: HTMLButtonElement) => void, ...children: (Node | string)[]) => {
@@ -34,8 +33,7 @@ export class Hud {
       el.addEventListener("click", () => onClick(el));
       return el;
     };
-    this.undo = button({ title: "Deshacer (Z)" }, hooks.undo, icon("undo"), "Deshacer");
-    this.redo = button({ title: "Rehacer (Mayús Z)", "aria-label": "Rehacer" }, hooks.redo, icon("redo"));
+    this.#undo = button({}, hooks.undo, "Deshacer el último punto");
     this.#sound = button({ class: "bar-button suplente", "aria-label": "Sonidos de la mesa", title: "Sonidos de la mesa" }, hooks.sound, icon("sound", true));
     this.#add = [button({}, () => hooks.add(0)), button({}, () => hooks.add(1))];
     const looks = (this.looks = button({ class: "bar-button suplente", "aria-expanded": "false" }, hooks.looks, "Estética"));
@@ -45,8 +43,8 @@ export class Hud {
     this.el = h(
       "div",
       { class: "hud" },
-      h("div", { class: "bar" }, h("div", {}, this.exit), h("div", {}, this.undo, this.redo), h("div", {}, this.#sound, this.music, looks)),
-      h("div", { class: "keys" }, ...this.#add),
+      h("div", { class: "bar" }, h("div", {}, this.exit), h("div", {}, this.#sound, this.music, looks)),
+      h("div", { class: "keys" }, ...this.#add, this.#undo),
       this.#hint,
       this.#live,
     );
@@ -56,9 +54,8 @@ export class Hud {
     [a, b].forEach((name, i) => (this.#add[i].textContent = `Sumar un punto a ${name}`));
   }
 
-  update(state: { canUndo: boolean; canRedo: boolean }): void {
-    this.undo.disabled = !state.canUndo;
-    this.redo.disabled = !state.canRedo;
+  update(state: { canUndo: boolean }): void {
+    this.#undo.disabled = !state.canUndo;
   }
 
   setMusic(on: boolean): void {

@@ -215,13 +215,12 @@ body:not([data-screen="recepcion"]) .lobby-bar { opacity: 0; visibility: hidden;
 .hud { position: fixed; inset: 0; pointer-events: none; transition: opacity 260ms var(--ease-out), visibility 0s; }
 body:not([data-screen="partida"]) .hud { opacity: 0; visibility: hidden; transition: opacity 180ms var(--ease-out), visibility 0s 180ms; }
 .bar {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
+  justify-content: space-between;
   gap: 8px;
   padding: max(16px, env(safe-area-inset-top)) clamp(16px, 2.2vw, 32px) 0;
 }
 .bar > div { display: flex; gap: 8px; }
-.bar > div:last-child { justify-content: flex-end; }
 .bar-button { pointer-events: auto; }
 .keys .bar-button:not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .keys { position: fixed; left: 50%; bottom: 24px; display: flex; gap: 8px; transform: translateX(-50%); }
@@ -250,11 +249,7 @@ body:is([data-scenic], [data-parado]) .escena { display: inline-flex; }
 body[data-scenic] .barra { display: none; }
 /* Lo reemplaza una cosa de la mesa. Con el teclado sigue estando: aparece al llegarle el foco. */
 :is(body[data-scenic] .suplente, body[data-parado] .hud .suplente, body[data-parado] .cajita):not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
-body:is([data-scenic], [data-parado]) .bar > div:nth-child(2) .bar-button { transition: transform 160ms var(--ease-out), background-color 160ms ease, opacity 200ms ease, visibility 0s; }
-body[data-scenic] .bar > div:nth-child(2):not(:has(:enabled)) .bar-button, body[data-parado] .bar .bar-button:disabled { opacity: 0; visibility: hidden; transition: opacity 200ms ease, visibility 0s 200ms; }
-/* En el teléfono el medio es del mazo: Deshacer va a su izquierda, con Rehacer abajo. */
-body[data-parado] .bar { grid-template-columns: auto 1fr; padding-top: calc(12px + var(--arriba)); }
-body[data-parado] .bar > div:nth-child(2) { order: -1; flex-direction: column; align-items: flex-start; }
+body[data-parado] .bar { padding-top: calc(12px + var(--arriba)); }
 
 .tag {
   position: fixed;
@@ -420,7 +415,7 @@ body[data-ready] .escrito { position: absolute; width: 1px; height: 1px; overflo
   .winner-text { width: 260px; padding: 0 24px 0 0; }
   .winner-text .quiet { text-wrap: balance; }
 }
-/* La partida terminó: Deshacer y Salir están con el cuadro. */
+/* La partida terminó: Salir está con el cuadro, y ahí también se deshace el último punto. */
 body[data-won] .bar { opacity: 0; visibility: hidden; transition: opacity 200ms var(--ease-out), visibility 0s 200ms; }
 
 /* ------------------------------------------------------------ guía de la primera partida */
