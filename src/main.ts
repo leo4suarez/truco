@@ -67,6 +67,8 @@ const bench = import.meta.env.DEV && self !== top && new URLSearchParams(locatio
 document.body.toggleAttribute("data-banco", !!bench);
 /** Con el dedo no hay lugar para acomodar la mesa: la del teléfono se arma desde la computadora. */
 const movable = () => scenic() || !!bench;
+/** En la computadora, con la ventana angosta como un teléfono: la recepción se acomoda en `celular.html`. */
+const apart = () => import.meta.env.DEV && import.meta.env.MODE !== "celular" && !bench && upright();
 /** Cómo está puesta la recepción en esta pantalla. */
 const look = (): Arrangement => arrangement(scene.value, upright());
 const rearrange = (patch: Partial<Arrangement>) => scene.set(rearranged(scene.value, upright(), patch));
@@ -155,6 +157,8 @@ const editor = new Editor(scene, {
     input?.refresh();
   },
 });
+// Abierta desde el ícono, arriba queda la banda de la hora, del color de la página: la escena se funde con ella.
+if (bench || matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone) document.body.append(h("div", { class: "orilla" }));
 document.body.append(reception.el, lobbyBar, hud.el, winner.el, radio.el, tag.el, drawer.el, editor.el);
 
 const paintToggles = () => {
@@ -337,6 +341,7 @@ function nameSpot(side: Side): NameSpot {
 
 function edit(opener: HTMLElement): void {
   if (!stage) return;
+  if (!game && apart()) return location.assign("./celular.html");
   drawer.close();
   input?.cancel();
   if (input) input.enabled = false;
@@ -901,7 +906,7 @@ async function setUpTable(): Promise<void> {
       return handy();
     },
     get editable() {
-      return scenic();
+      return scenic() || (!game && apart());
     },
     get locked() {
       return !game || game.winner !== undefined;

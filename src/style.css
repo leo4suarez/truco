@@ -68,6 +68,10 @@ h1, h2, h3 { line-height: 1.05; text-wrap: balance; font-weight: 700; }
 }
 [data-ready] #escena { opacity: 1; }
 
+/* Si la escena ya llega atrás de la hora, no hace falta. */
+.orilla { display: none; position: fixed; inset: 0 0 auto; height: max(0px, 72px - 2 * var(--arriba)); background: linear-gradient(180deg, var(--noche), rgb(18 12 8 / 0.74) 22%, rgb(18 12 8 / 0.34) 55%, transparent); pointer-events: none; }
+body[data-parado] .orilla { display: block; }
+
 /* ------------------------------------------------------------ botones */
 
 .primary, .secondary, .bar-button, .icon-button, .quiet, .resume {
@@ -407,6 +411,8 @@ body[data-looks]:not([data-scenic]) .lobby-bar { opacity: 0; visibility: hidden;
 body[data-ready] .escrito { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .winner-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .winner-actions > * { min-width: 132px; }
+/* Atrás puede haber cuadros colgados. */
+.winner-actions .secondary { background: rgb(62 46 34 / 0.94); }
 /* Con el teléfono acostado no hay alto: los botones van al costado. */
 @media (max-height: 520px) and (orientation: landscape) {
   .winner { align-items: center; justify-items: end; }

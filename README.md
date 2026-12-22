@@ -30,7 +30,8 @@ compilada trae además un service worker, que arma `vite/offline.ts` con la list
 guarda una app instalada en el iPhone (nombres, historial, estética) es aparte de lo de Safari.
 No lleva `apple-mobile-web-app-status-bar-style`: con la barra transparente, iOS deja la página 62
 puntos más corta y abajo queda una franja muerta (WebKit 313800 y 336512). Ese modo queda fijo al
-agregar el ícono, así que para cambiarlo hay que borrarlo y volver a agregarlo.
+agregar el ícono, así que para cambiarlo hay que borrarlo y volver a agregarlo. Arriba queda la banda
+de la hora, del color de la página, y la escena se funde con ella (`.orilla`).
 
 ## Cómo se usa
 
@@ -81,7 +82,8 @@ cualquier otro lado deja un comentario pinchado ahí. *Restablecer* vuelve a fá
 luces y los lugares, no los comentarios. Se sale con *Listo* o `Esc`.
 
 **Editar la recepción del teléfono.** Con `npm run dev`, abrir `http://127.0.0.1:5350/celular.html` en
-la computadora: muestra el anotador en una pantalla de teléfono, ya en el editor. Mueve lo mismo que
+la computadora, o achicar la ventana y mantener apretada la caja del menú: muestra el anotador en una
+pantalla de teléfono, ya en el editor. Mueve lo mismo que
 el de la computadora y lo guarda aparte, en `phone` de `escena.json`. Mientras `phone` sea `null`, el
 teléfono usa las luces, los banderines y los cuadros de la computadora; desde el primer cambio va por
 su cuenta. En el teléfono de verdad no se edita.
