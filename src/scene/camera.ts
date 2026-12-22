@@ -103,6 +103,15 @@ export class Camera {
   }
 }
 
+/** De frente a la pared: la distancia justa para que algo de ese medio ancho y medio alto entre en el espacio libre. */
+export function wallShot([x, y, z]: V3, [hx, hy]: readonly [number, number], width: number, height: number, { top, right, bottom, left }: Insets): Shot {
+  const fov = 30 * DEG;
+  // Píxeles por centímetro.
+  const unit = Math.max(1, Math.min((width - left - right) / (2 * hx), (height - top - bottom) / (2 * hy)));
+  const target: V3 = [x - (left - right) / 2 / unit, y + (top - bottom) / 2 / unit, z];
+  return { target, azimuth: 0, elevation: 0.06, distance: height / unit / (2 * Math.tan(fov / 2)), fov };
+}
+
 /** Encuadre del tablero: la distancia justa para que `area` entre en el espacio libre. */
 export function boardShot(area: Rect, width: number, height: number, insets: Insets): Shot {
   const fov = 27 * DEG;

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La escena del celular</title>
+<link rel="icon" href="data:,">
+</head>
+<!-- Sólo en `npm run dev`: acá se acomoda la recepción del teléfono. No va en la versión publicada. -->
+<body class="banco">
+<div class="telefono">
+  <div class="aparato">
+    <div class="hora" aria-hidden="true"><span>9:41</span><i></i></div>
+    <iframe src="./?celular" title="El anotador en el celular"></iframe>
+  </div>
+</div>
+<aside>
+  <h1>La recepción en el celular</h1>
+  <div id="panel"></div>
+  <a class="quiet" href="./">Ver la de la computadora</a>
+</aside>
+<script type="module" src="/src/celular.ts"></script>
+</body>
+</html>

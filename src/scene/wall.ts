@@ -5,6 +5,8 @@ import { clamp, lerp, type V3 } from "./math.ts";
 import type { ClubId } from "./pennants.ts";
 
 export const BACK = -62;
+/** Por debajo de este ancho sobre alto es un teléfono parado, y la recepción lleva su propio acomodo. */
+export const UPRIGHT = 0.8;
 export const PENNANT_Z = BACK + 0.75;
 /** Alto sobre ancho del paño. */
 export const PENNANT_RATIO = 704 / 512;
@@ -24,7 +26,7 @@ export const PENNANTS: readonly Hung[] = [
   { id: "boca", label: "Boca", x: -13.2, y: 15.3, width: 4.4 },
   { id: "river", label: "River", x: 13.2, y: 15.3, width: 4.4 },
   { id: "sanlorenzo", label: "San Lorenzo", x: 18.2, y: 13.9, width: 4.4 },
-  { id: "independiente", label: "Independiente", x: 40.6, y: 11, width: 5 },
+  { id: "independiente", label: "Independiente", x: 40.6, y: 11, width: 4.75 },
 ];
 
 export type FrameId = "diego" | "camiseta" | "grafico" | "redondo" | "pepsi" | "equipos" | "violeta" | "banda" | "quimes" | "plano" | "vincha" | "arquero" | "amarillo" | "festejo" | "tira";
@@ -40,7 +42,7 @@ export interface Frame {
   height: number;
   /** Ancho del marco. En cero va sin enmarcar. */
   rail: number;
-  /** Sólo está cuando la pantalla es ancha: en una angosta se encimaría con el cuadro de Diego. */
+  /** En una pantalla angosta se encimaría con el cuadro de Diego. En el teléfono parado sí puede estar: ahí se elige qué se ve. */
   room?: boolean;
 }
 
@@ -85,8 +87,8 @@ export function hang(x: number, shift: number, near = 0.42): number {
 export const frameNear = (shift: number): number => (shift < 0 ? 0 : 0.42);
 
 /** Los que no entran con este ancho de pantalla no se cuelgan. */
-export function framed(frame: Frame, x: number, shift: number): boolean {
-  if (frame.room && shift < -4.4) return false;
+export function framed(frame: Frame, x: number, shift: number, upright = false): boolean {
+  if (frame.room && shift < -4.4 && !upright) return false;
   const corner = -24 - shift * (shift < 0 ? 0.65 : 1);
   return hang(x, shift, frameNear(shift)) - frame.width / 2 - frame.rail > corner + 0.3;
 }
@@ -127,14 +129,14 @@ const ON_WALL: readonly Fixed[] = [
 type Places<K extends string> = Readonly<Partial<Record<K, readonly [number, number]>>>;
 
 /** Todo lo que hay en la recepción, donde se lo ve con este ancho de pantalla. */
-export function landmarks(shift: number, places: Places<ClubId>, frames: Places<FrameId> = {}): Landmark[] {
+export function landmarks(shift: number, places: Places<ClubId>, frames: Places<FrameId> = {}, upright = false): Landmark[] {
   const follow = (anchor = 0) => anchor * shift * (shift < 0 ? 0.65 : 1);
   return [
     ...ON_WALL.map(({ anchor, at, ...rest }) => ({ ...rest, at: [at[0] + follow(anchor), at[1], at[2]] as V3 })),
     ...FRAMES.flatMap((frame): Landmark[] => {
       const { id, label, width, height, rail } = frame;
       const [x, y] = frames[id] ?? [frame.x, frame.y];
-      if (!framed(frame, x, shift)) return [];
+      if (!framed(frame, x, shift, upright)) return [];
       return [{ label: `el cuadro «${label}»`, at: [hang(x, shift, frameNear(shift)), y, FRAME_Z], half: [width / 2 + rail, height / 2 + rail] }];
     }),
     ...PENNANTS.map(({ id, label, width, ...home }) => {

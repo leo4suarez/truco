@@ -1,5 +1,6 @@
 // La radio, la libreta y el mazo: una sola malla, cada pieza con su matriz.
 import { hash21, vnoise, fbm } from "./noise.wgsl";
+import { holes, ruled } from "./paper.wgsl";
 import { placed } from "./curl.wgsl";
 import { Scene, Surface, sun_shadow, shade, lamp } from "./scene.wgsl";
 
@@ -47,19 +48,6 @@ struct Out {
   out.material = material;
   out.part = part;
   return out;
-}
-
-/** Una raya de medio ancho `w`, siempre lisa aunque quede más fina que un píxel. */
-fn stripe(d: f32, w: f32, step: f32) -> f32 {
-  let px = max(step, 0.0001);
-  return clamp((w - abs(d)) / px + 0.5, 0.0, 1.0) * min(1.0, 2.0 * w / px);
-}
-
-/** Agujeros por donde pasa la espiral. */
-fn holes(uv: vec2f) -> f32 {
-  let hx = (uv.x - 0.35) / ((9.4 - 0.7) / 24.0);
-  let row = step(-0.5, hx) * step(hx, 24.5);
-  return row * (1.0 - smoothstep(0.08, 0.10, length(vec2f((fract(hx + 0.5) - 0.5) * 0.3625, uv.y - 0.24))));
 }
 
 @fragment fn fs_main(in: Out) -> @location(0) vec4f {
@@ -119,15 +107,9 @@ fn holes(uv: vec2f) -> f32 {
   } else if (kind == 5) {
     rough = 0.3 + 0.1 * bumps;
   } else if (kind == 6) {
-    // Hoja rayada: renglones celestes, margen rojo y fibra apenas.
-    let paper = fbm(in.uv * vec2f(6.0, 5.0), 4) - 0.5;
-    albedo *= 1.0 + 0.10 * paper + 0.05 * (vnoise(in.uv * 60.0) - 0.5);
-    let y = in.uv.y;
-    let rule = stripe((fract((y - 0.25) / 0.8 + 0.5) - 0.5) * 0.8, 0.012, px.y) * step(1.3, y);
-    albedo = mix(albedo, vec3f(0.20, 0.36, 0.52), rule * 0.55);
-    albedo = mix(albedo, vec3f(0.62, 0.10, 0.09), stripe(in.uv.x - 0.72, 0.014, px.x) * 0.62);
+    albedo = ruled(albedo, in.uv, px);
     albedo = mix(albedo, vec3f(0.02), holes(in.uv));
-    occlusion = mix(1.0, 0.62, smoothstep(0.9, 0.1, y));
+    occlusion = mix(1.0, 0.62, smoothstep(0.9, 0.1, in.uv.y));
     rough = 0.82;
   } else if (kind == 7) {
     albedo *= 1.0 + 0.35 * (fbm(in.local.xy * vec2f(7.0, 9.0), 4) - 0.5);

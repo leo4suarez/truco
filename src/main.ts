@@ -4,23 +4,24 @@ import "./style.css";
 
 import { Game, type GameData, type GameSetup } from "./app/game.ts";
 import { HALF, standing, type BoardView, type Side } from "./app/rules.ts";
-import { PAGE_SIZE, RIBBON_REACH, SceneStore, type Point, type SceneEdits } from "./app/scene-edits.ts";
+import { PAGE_SIZE, RIBBON_REACH, SceneStore, arrangement, rearranged, type Arrangement, type Point } from "./app/scene-edits.ts";
 import { keepFresh } from "./app/fresh.ts";
 import { startPulse } from "./app/pulse.ts";
 import { SettingsStore, type Move } from "./app/settings.ts";
 import { LocalHistoryStore, currentGame, type GameRecord } from "./app/storage.ts";
 import { TableAudio } from "./audio/audio.ts";
 import type { Body } from "./scene/board.ts";
-import { boardShot, lobbyShot, type Shot } from "./scene/camera.ts";
-import { hems, seen, type P } from "./scene/cloth.ts";
+import { boardShot, lobbyShot, wallShot, type Shot } from "./scene/camera.ts";
+import { hems, rim, seen, type P } from "./scene/cloth.ts";
 import { TableInput } from "./scene/input.ts";
-import { TABLE, busy, createLayout, footprint, lobbyBox, settle, shade, type Layout, type NameSpot, type Rect, type Spot } from "./scene/layout.ts";
+import { LOBBY, TABLE, aloft, busy, createLayout, footprint, lobbyBox, settle, shade, type Layout, type NameSpot, type Rect, type Spot } from "./scene/layout.ts";
 import { corners, nearestAngle, type V3 } from "./scene/math.ts";
 import { Stage } from "./scene/stage.ts";
 import { COVER, PAGE } from "./scene/cover.ts";
 import { CARD, RADIO, lobbySpots, smallSpot, type PropId } from "./scene/props.ts";
 import { forms } from "./scene/styles.ts";
-import { BACK, FRAMES, FRAME_WALL, FRAME_Z, PENNANTS, PENNANT_RATIO, PENNANT_Z, WALL, framed, frameNear, hang, landmarks, lowest, unhang, type Landmark } from "./scene/wall.ts";
+import { TROPHY, TROPHY_HALF, TROPHY_LAMP } from "./scene/trophy.ts";
+import { BACK, FRAMES, FRAME_WALL, FRAME_Z, PENNANTS, PENNANT_RATIO, PENNANT_Z, UPRIGHT, WALL, framed, frameNear, hang, landmarks, lowest, unhang, type Landmark } from "./scene/wall.ts";
 import { Drawer } from "./ui/drawer.ts";
 import { h, icon } from "./ui/dom.ts";
 import { Editor, type Handle } from "./ui/editor.ts";
@@ -31,7 +32,7 @@ import { looksPanel } from "./ui/looks.ts";
 import { RadioPanel } from "./ui/radio.ts";
 import { Reception } from "./ui/reception.ts";
 import { Tag } from "./ui/tag.ts";
-import { Winner, announce } from "./ui/winner.ts";
+import { Winner, announce, verb } from "./ui/winner.ts";
 
 const PANEL = 392;
 const HINT = "Hacé clic en un lado para anotar, o arrastrá un fósforo desde la caja";
@@ -54,10 +55,21 @@ let input: TableInput | null = null;
 let game: Game | null = null;
 let layout: Layout = createLayout(15, settings.value.boxMode);
 /** Teléfono parado: la mesa se arma en columnas más juntas. */
-const upright = () => innerWidth < innerHeight * 0.8;
+const upright = () => innerWidth < innerHeight * UPRIGHT;
 let narrow = upright();
 /** Pantalla grande: todo se maneja tocando las cosas de la escena, sin barra de botones. */
 const scenic = () => innerWidth > 900 && innerHeight > 600 && !upright();
+/** También en el teléfono parado: en la partida están la radio y el mazo, y la caja abre Estética. Acostado no hay lugar y quedan los botones. */
+const handy = () => scenic() || upright();
+document.body.toggleAttribute("data-parado", upright());
+/** Adentro del teléfono de `celular.html`: el lugar de esa página para el panel del editor, que así no tapa la escena. */
+const bench = import.meta.env.DEV && self !== top && new URLSearchParams(location.search).has("celular") ? parent.document.querySelector<HTMLElement>("#panel") : null;
+document.body.toggleAttribute("data-banco", !!bench);
+/** Con el dedo no hay lugar para acomodar la mesa: la del teléfono se arma desde la computadora. */
+const movable = () => scenic() || !!bench;
+/** Cómo está puesta la recepción en esta pantalla. */
+const look = (): Arrangement => arrangement(scene.value, upright());
+const rearrange = (patch: Partial<Arrangement>) => scene.set(rearranged(scene.value, upright(), patch));
 let winnerTimer = 0;
 /** Fósforo que la mano acaba de soltar: ocupa el lugar del punto en vez de sacar otro. */
 let adopt: { body: Body; side: Side } | undefined;
@@ -118,7 +130,7 @@ const lobbyButton = (label: string, className: string, onClick: (el: HTMLButtonE
   return el;
 };
 const musicButton = h("button", { type: "button", class: "bar-button suplente", on: { click: () => settings.set("music", !settings.value.music) } }, icon("music", true), "Música");
-const looksButton = lobbyButton("Estética", "suplente", showLooks);
+const looksButton = lobbyButton("Estética", "suplente cajita", showLooks);
 onHold(looksButton, HOLD_TO_EDIT, () => edit(looksButton));
 const lobbyBar = h(
   "nav",
@@ -129,7 +141,11 @@ const lobbyBar = h(
 );
 const editor = new Editor(scene, {
   screen: () => (game ? "partida" : "recepcion"),
-  handles: () => (stage ? (game ? ribbonHandles(stage) : [...frameHandles(stage), ...pennantHandles(stage), ...(scenic() ? deskHandles(stage) : [])]) : []),
+  dock: bench,
+  look,
+  arrange: rearrange,
+  onPhone: upright,
+  handles: () => (stage ? (game ? ribbonHandles(stage) : [...frameHandles(stage), ...pennantHandles(stage), ...(movable() ? deskHandles(stage) : [])]) : []),
   locate: (x, y) => locate(stage!, x, y),
   project: (point) => stage!.project(point),
   closed: () => {
@@ -156,7 +172,7 @@ receive();
 // ------------------------------------------------------------------ partida
 
 /** La mesa para esta partida, en esta pantalla. */
-const arrange = (data: GameData): Layout => createLayout(view(data), settings.value.boxMode, (narrow = upright()), forms(settings.value.kits), scenic());
+const arrange = (data: GameData): Layout => createLayout(view(data), settings.value.boxMode, (narrow = upright()), forms(settings.value.kits), handy());
 const view = (data: GameData): BoardView => (data.target === 15 ? 15 : settings.value.view);
 
 function begin(next: Game): void {
@@ -169,7 +185,7 @@ function begin(next: Game): void {
     if (!game) return;
     currentGame.save(game.data);
     window.clearTimeout(winnerTimer);
-    winner.hide();
+    takeDown();
     paint({ adopt });
     adopt = undefined;
     if (localStorage.getItem(LEARNED) === null && after[0] + after[1] > before[0] + before[1]) localStorage.setItem(LEARNED, "1");
@@ -191,7 +207,7 @@ function begin(next: Game): void {
   });
 
   drawer.close();
-  winner.hide();
+  takeDown();
   document.body.dataset.screen = "partida";
   radio.close();
   const [a, b] = game.data.teams;
@@ -243,10 +259,27 @@ async function celebrate(won: Side): Promise<void> {
   // Cuántas ganó cada uno desde que se sentaron.
   const played = (await history.list()).filter((r) => r.seriesId === data.seriesId);
   if (game?.data !== data || game.winner !== won) return;
-  winner.show(data, won, game.scores, [played.filter((r) => r.winner === 0).length, played.filter((r) => r.winner === 1).length]);
+  const series: [number, number] = [played.filter((r) => r.winner === 0).length, played.filter((r) => r.winner === 1).length];
+  const [a, b] = data.teams;
+  const here = () => game?.data === data && game.winner === won;
+  if (stage) {
+    const date = new Intl.DateTimeFormat("es-AR", { day: "numeric", month: "long" }).format(new Date());
+    if (!(await stage.win({ names: [a.name, b.name], scores: game.scores, winner: won, verb: verb(data, won), series: played.length > 1 ? series : null, date }, here))) return;
+  }
+  winner.show(data, won, game.scores, series);
   drawer.close();
+  radio.close();
+  hud.hint(null);
   audio.win();
-  frame(1.1);
+  frame(1.15);
+}
+
+/** Se terminó de mirar el cuadro: la cámara vuelve a la mesa. */
+function takeDown(): void {
+  winner.hide();
+  if (!stage?.trophy.shown) return;
+  stage.trophy.down();
+  if (game) stage.lobby.target = 0;
 }
 
 function rematch(): void {
@@ -259,7 +292,7 @@ function rematch(): void {
 function leave(): void {
   window.clearTimeout(winnerTimer);
   input?.cancel();
-  winner.hide();
+  takeDown();
   drawer.close();
   hud.hint(null);
   // Terminada ya está en el historial; a medio jugar queda para seguirla.
@@ -331,17 +364,16 @@ function around(on: Stage, points: readonly V3[]): ReturnType<Handle["box"]> {
 function deskHandles(on: Stage): Handle[] {
   const { props, board, camera } = on;
   const aspect = () => innerWidth / innerHeight;
-  const change = (patch: Partial<SceneEdits["desk"]>) => scene.set({ desk: { ...scene.value.desk, ...patch } });
+  const change = (patch: Partial<Arrangement["desk"]>) => rearrange({ desk: { ...look().desk, ...patch } });
   const slides = (id: Loose, label: string, box: Handle["box"], tall: () => number, touch: (dir: V3) => number): Handle => {
     const at = (): Point => {
       const now = desk(aspect());
       const { x, z } = (id === "pad" ? now.libreta : now[id])!;
       return [x, z];
     };
-    const home = () => (id === "box" ? lobbyBox(aspect()) : lobbySpots(aspect())[id === "pad" ? "libreta" : id]);
     // Se guarda donde queda de verdad: pasarse del borde y volver no deja un tramo muerto.
     const move = (x: number, z: number) => {
-      const { x: hx, z: hz } = home();
+      const { x: hx, z: hz } = home(id, aspect());
       const [sx, sz] = within(id, [x, z], aspect());
       change({ [id]: [sx - hx, sz - hz] });
     };
@@ -371,7 +403,7 @@ function deskHandles(on: Stage): Handle[] {
     const thing = props.at(camera.eye, dir);
     return thing?.id === id ? thing.far : Infinity;
   };
-  const resize = (size: number) => change({ page: limit(size, PAGE_SIZE.min, PAGE_SIZE.max) });
+  const resize = (size: number) => change({ page: limit(size, PAGE_SIZE.min, upright() ? PAGE_SIZE.phone : PAGE_SIZE.max) });
   return [
     {
       ...slides("pad", "La libreta", () => around(on, props.corners("libreta")), () => PAGE.height * props.size.value, touched("libreta")),
@@ -380,21 +412,33 @@ function deskHandles(on: Stage): Handle[] {
         grab: (px, py) => {
           const [bx, by] = on.project(props.all.libreta.pos);
           const from = Math.max(60, Math.hypot(px - bx, py - by));
-          const { page } = scene.value.desk;
+          const { page } = look().desk;
           return (qx, qy) => resize((page * Math.hypot(qx - bx, qy - by)) / from);
         },
-        nudge: (by) => resize(scene.value.desk.page + by * 0.02),
+        nudge: (by) => resize(look().desk.page + by * 0.02),
       },
     },
-    slides("radio", "La radio", () => around(on, props.corners("radio")), () => RADIO.height, touched("radio")),
+    ...(upright() ? [] : [slides("radio", "La radio", () => around(on, props.corners("radio")), () => RADIO.height, touched("radio"))]),
     slides("box", "La caja de fósforos", () => around(on, corners(box().origin, box().quat, ...box().bounds)), () => box().size.height, (dir) => board.boxes.touch(camera.eye, dir)),
   ];
 }
 
+/** En el teléfono entra una parte de la pared: lo que se saca del cuadro queda a un costado, y se lo trae al medio. */
+function stowed(on: Stage, depth: number, hangAt: (x: number, y: number) => void): Handle["stow"] {
+  if (!bench) return undefined;
+  return {
+    away: () => hangAt(WALL.x1, 10),
+    bring: () => {
+      const [x, y] = on.unproject(innerWidth / 2, innerHeight * 0.13, depth);
+      hangAt(x, y);
+    },
+  };
+}
+
 function pennantHandles(on: Stage): Handle[] {
   return PENNANTS.map(({ id, label, x: homeX, y: homeY, width }) => {
-    const at = (): Point => scene.value.pennants[id] ?? [homeX, homeY];
-    const move = (x: number, y: number) => scene.set({ pennants: { ...scene.value.pennants, [id]: [limit(x, WALL.x0, WALL.x1), limit(y, WALL.y0, WALL.y1)] } });
+    const at = (): Point => look().pennants[id] ?? [homeX, homeY];
+    const move = (x: number, y: number) => rearrange({ pennants: { ...look().pennants, [id]: [limit(x, WALL.x0, WALL.x1), limit(y, WALL.y0, WALL.y1)] } });
     return {
       id,
       label,
@@ -404,6 +448,7 @@ function pennantHandles(on: Stage): Handle[] {
         const [right, bottom] = on.project([x + width / 2 + 0.5, y - width * PENNANT_RATIO, PENNANT_Z]);
         return { x: left, y: top, width: right - left, height: bottom - top };
       },
+      stow: stowed(on, PENNANT_Z, (x, y) => move(unhang(x, on.shift), y + (width * PENNANT_RATIO) / 2)),
       grab: (px, py) => {
         const from = on.unproject(px, py, PENNANT_Z);
         const [dx, dy] = [hang(at()[0], on.shift) - from[0], at()[1] - from[1]];
@@ -421,17 +466,18 @@ function frameHandles(on: Stage): Handle[] {
   return FRAMES.map((frame) => {
     const { id, label, width, height, rail } = frame;
     const [half, high] = [width / 2 + rail, height / 2 + rail];
-    const at = (): Point => scene.value.frames[id] ?? [frame.x, frame.y];
+    const at = (): Point => look().frames[id] ?? [frame.x, frame.y];
     const seen = () => hang(at()[0], on.shift, frameNear(on.shift));
-    const move = (x: number, y: number) => scene.set({ frames: { ...scene.value.frames, [id]: [limit(x, FRAME_WALL.x0, FRAME_WALL.x1), limit(y, lowest(frame), FRAME_WALL.y1)] } });
+    const move = (x: number, y: number) => rearrange({ frames: { ...look().frames, [id]: [limit(x, FRAME_WALL.x0, FRAME_WALL.x1), limit(y, lowest(frame), FRAME_WALL.y1)] } });
     return {
       id: `cuadro-${id}`,
       label,
       box: () => {
-        if (!framed(frame, at()[0], on.shift)) return { x: -999, y: -999, width: 0, height: 0 };
+        if (!framed(frame, at()[0], on.shift, upright())) return { x: -999, y: -999, width: 0, height: 0 };
         // Las cuatro esquinas: contra los costados, la perspectiva corre las de arriba más que las de abajo.
         return around(on, [-half, half].flatMap((dx) => [-high, high].map((dy): V3 => [seen() + dx, at()[1] + dy, FRAME_Z])));
       },
+      stow: stowed(on, FRAME_Z, (x, y) => move(unhang(x, on.shift, frameNear(on.shift)), y)),
       grab: (px, py) => {
         const from = on.unproject(px, py, FRAME_Z);
         const [dx, dy] = [seen() - from[0], at()[1] - from[1]];
@@ -502,8 +548,8 @@ function menuLandmarks(): Landmark[] {
   const [x, , z] = board.boxes.all[0].origin;
   const { radio, libreta } = props.all;
   return [
-    ...(scenic() ? [
-      { label: "la radio", at: [radio.x.value, RADIO.height / 2, radio.z.value] as V3, half: [5, 3.4] as const },
+    ...(scenic() ? [{ label: "la radio", at: [radio.x.value, RADIO.height / 2, radio.z.value] as V3, half: [5, 3.4] as const }] : []),
+    ...(movable() ? [
       { label: reception.open ? "la libreta" : "la tapa de la libreta", at: [libreta.x.value, 6 * props.size.value, libreta.z.value - 1.6] as V3, half: [4.8 * props.size.value, 6.2 * props.size.value] as const },
     ] : []),
     { label: "la caja de fósforos", at: [x, 0.8, z], half: [4.4, 2] },
@@ -518,7 +564,7 @@ function locate(on: Stage, px: number, py: number): { point: V3; near: string } 
   const point = wall ? on.unproject(px, py, BACK) : onTable;
   let near = wall ? "la pared" : "la mesa";
   let best = 1.2;
-  for (const { label, at, half } of game ? tableLandmarks() : [...landmarks(on.shift, scene.value.pennants, scene.value.frames), ...menuLandmarks()]) {
+  for (const { label, at, half } of game ? tableLandmarks() : [...landmarks(on.shift, look().pennants, look().frames, upright()), ...menuLandmarks()]) {
     const [x, y] = on.project(at);
     const unit = on.project([at[0] + 1, at[1], at[2]])[0] - x;
     const far = Math.max(Math.abs(px - x) / (half[0] * unit), Math.abs(py - y) / (half[1] * unit));
@@ -527,9 +573,9 @@ function locate(on: Stage, px: number, py: number): { point: V3; near: string } 
   return { point, near };
 }
 
-scene.onChange((value) => {
+scene.onChange(() => {
   if (!stage) return;
-  stage.setWall(value);
+  stage.setWall(look());
   if (!game) placeDesk(editor.holding ? 0 : 0.35);
   if (game) for (const side of [0, 1] as const) stage.ribbons[side].set(game.data.teams[side].name, nameSpot(side), editor.open);
 });
@@ -548,9 +594,10 @@ function frame(response: number): void {
   // Vistiendo la mesa: el menú se va y la caja de la recepción queda flotando para verla de cerca.
   const dressing = drawer.showing === LOOKS;
   document.body.toggleAttribute("data-scenic", wide);
+  document.body.toggleAttribute("data-parado", upright());
   document.body.toggleAttribute("data-looks", dressing);
-  audio.scene(!game, wide);
-  if (!wide) radio.close();
+  audio.scene(!game, handy());
+  if (!wide && !(game && layout.radio)) radio.close();
   const { board, props } = stage;
   if (!game) {
     const still = lobbyShot(w / hgt, panel / w, dressing ? zoom : MENU_ZOOM);
@@ -563,7 +610,9 @@ function frame(response: number): void {
   } else {
     const { area } = layout;
     const side = Math.max(16, w * 0.022);
-    const insets = { top: wide ? 40 : 66, right: side + panel, bottom: 22, left: side };
+    // En el teléfono parado los botones van al lado del mazo, no arriba de la mesa.
+    const edge = 8 + unsafe("arriba");
+    const insets = { top: wide ? 40 : narrow ? edge : 66, right: side + panel, bottom: Math.max(22, unsafe("abajo")), left: side };
     // Más zoom es menos distancia, sin moverse del centro de la mesa.
     // Con el teléfono parado sobra alto y falta ancho: el margen que deja alejarse no se nota.
     const near = narrow ? Math.max(zoom, Math.min(0.97, zoom * 1.22)) : zoom;
@@ -571,13 +620,17 @@ function frame(response: number): void {
     const middle = [(area.x0 + area.x1) / 2, 0, (area.z0 + area.z1) / 2];
     const shot = { ...fit, target: fit.target.map((v, i) => middle[i] + (v - middle[i]) / near) as typeof fit.target, distance: fit.distance / near };
     ground = seen(shot, w / hgt, free);
+    const { z: back, half: reach } = rim(shot, w / hgt, 1 - (edge / hgt) * 2);
+    roof = narrow ? aloft(layout, back, reach) : null;
+    stage.far = roof ? roof.deck.z - 6 : 0;
     placeThings(quick);
     stage.layCloth(hems(shot, w / hgt, free, layout), seen(shot, w / hgt, free), cloth.partida, bare.partida, quick);
-    if (winner.el.dataset.open !== undefined && w > 620) {
-      // Con el anuncio puesto, la mitad que ganó se acomoda en su mitad de la pantalla.
-      const won = game.winner ?? 0;
-      const half = won === 0 ? { ...area, x1: 0 } : { ...area, x0: 0 };
-      stage.camera.to(boardShot(half, w, hgt, won === 0 ? { ...insets, right: w * 0.5 } : { ...insets, left: w * 0.5 }), quick);
+    if (winner.open) {
+      // El cuadro, con su lámpara, en lo que dejan libre los botones.
+      const [hx, hy] = TROPHY_HALF;
+      const { right, bottom } = winner.room;
+      const lamp = TROPHY_LAMP / 2;
+      stage.camera.to(wallShot([TROPHY.x, TROPHY.y + lamp, TROPHY.z], [hx, hy + lamp], w, hgt, { top: Math.max(14, hgt * 0.035) + unsafe("arriba"), left: 18, right: right + 18, bottom: bottom + 14 }), quick);
     } else stage.camera.to(shot, quick);
   }
   stage.wake();
@@ -589,27 +642,41 @@ const tablePlace = () => `${layout.boxMode}-${layout.view}${narrow ? "-parado" :
 /** Lo que se puede correr en la mesa del menú. */
 type Loose = "radio" | "box" | "pad";
 
+/** Dónde va cada cosa del menú si nadie la corrió. */
+function home(id: Loose, aspect: number): Spot {
+  if (id === "radio") return lobbySpots(aspect).radio;
+  if (!upright()) return id === "box" ? lobbyBox(aspect) : lobbySpots(aspect).libreta;
+  return id === "box" ? LOBBY.boxes[0] : smallSpot(true);
+}
+
+/** Tamaño de la libreta. En el teléfono parado se cuenta desde el que entra justo. */
+const pageSize = (aspect: number) => look().desk.page * (upright() ? smallPage(aspect) : 1);
+
 /** El lugar de la mesa del menú más cercano a ése en el que entra lo que ocupa cada cosa. */
 function within(id: Loose, at: Point, aspect: number): Point {
   // La libreta ocupa para atrás: la hoja va recostada y la tapa le hace de pie.
-  const deep = PAGE.height * 0.53 * scene.value.desk.page;
+  const page = pageSize(aspect);
+  const deep = PAGE.height * 0.53 * page;
   const foot = id === "radio" ? shade(lobbySpots(aspect).radio.yaw, RADIO.width, RADIO.depth)
-    : id === "box" ? footprint(lobbyBox(aspect), stage!.board.boxes.all[0].size)
-    : { ...shade(0, COVER.width * scene.value.desk.page, deep), z: -deep / 2 };
+    : id === "box" ? footprint(upright() ? LOBBY.boxes[0] : lobbyBox(aspect), stage!.board.boxes.all[0].size)
+    : { ...shade(0, COVER.width * page, deep), z: -deep / 2 };
+  // En el teléfono la caja y la libreta son casi tan anchas como la pantalla: pueden asomar cortadas por un costado.
+  if (upright()) foot.hx *= 0.35;
   return settle(at, foot, [], seen(lobbyShot(aspect, 0, MENU_ZOOM), aspect, 1));
 }
 
-/** El menú: cada cosa en su lugar. En pantalla grande, más lo que se la haya corrido editando la escena. */
+/** El menú: cada cosa en su lugar, más lo que se la haya corrido editando la escena. Con el teléfono acostado no se corre nada. */
 function desk(aspect: number) {
-  if (!scenic()) return { radio: undefined, libreta: smallSpot(upright()), box: lobbyBox(aspect), page: smallPage(aspect) };
-  const { radio, box, pad, page } = scene.value.desk;
-  const spots = lobbySpots(aspect);
-  const put = <T extends { x: number; z: number }>(id: Loose, home: T, [dx, dz]: Point): T => {
-    if (!dx && !dz) return home;
-    const [x, z] = within(id, [home.x + dx, home.z + dz], aspect);
-    return { ...home, x, z };
+  if (!scenic() && !upright()) return { radio: undefined, libreta: smallSpot(false), box: lobbyBox(aspect), page: smallPage(aspect) };
+  const moves = look().desk;
+  const put = (id: Loose): Spot => {
+    const at = home(id, aspect);
+    const [dx, dz] = moves[id];
+    if (!dx && !dz) return at;
+    const [x, z] = within(id, [at.x + dx, at.z + dz], aspect);
+    return { ...at, x, z };
   };
-  return { radio: put("radio", spots.radio, radio), libreta: put("pad", spots.libreta, pad), box: put("box", lobbyBox(aspect), box), page };
+  return { radio: upright() ? undefined : put("radio"), libreta: put("pad"), box: put("box"), page: pageSize(aspect) };
 }
 
 /** En pantallas chicas la libreta mide lo que entra: a lo ancho con el teléfono parado, a lo alto acostado. */
@@ -625,18 +692,22 @@ function placeDesk(response: number): void {
   const { board, props } = stage!;
   const aspect = innerWidth / innerHeight;
   const { radio, libreta, box, page } = desk(aspect);
-  const home = lobbyBox(aspect);
+  const from = home("box", aspect);
   // Vistiendo la mesa se va todo; en el teléfono, también al editar: la libreta taparía la pared.
-  const away = drawer.showing === LOOKS || (editor.open && !scenic());
+  const away = drawer.showing === LOOKS || (editor.open && !movable());
   props.arrange(away ? {} : { radio, libreta }, 1, response, page);
-  board.boxes.move(scenic() ? [[box.x - home.x, box.z - home.z, 0]] : [], response === 0);
+  board.boxes.move([[box.x - from.x, box.z - from.z, 0]], response === 0);
   stage!.wake();
 }
 
 /** Las cuatro puntas de mesa que entran en pantalla durante la partida. */
 let ground: readonly P[] = [];
+/** En el teléfono parado, la radio y el mazo contra el borde de arriba. */
+let roof: ReturnType<typeof aloft> = null;
+/** Lo que el teléfono tapa con su marco de ese lado, en píxeles. */
+const unsafe = (side: "arriba" | "abajo") => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--${side}`)) || 0;
 /** Dónde va en la partida cada una de `stage.things` si nadie la movió, y lo que ocupa girada así. */
-const homes = (): readonly (Spot | null)[] => [...layout.boxes, layout.radio, layout.deck];
+const homes = (): readonly (Spot | null)[] => [...layout.boxes, roof?.radio ?? layout.radio, roof?.deck ?? layout.deck];
 function foot(i: number, turn: number): ReturnType<typeof footprint> {
   if (i < 3) return footprint({ ...layout.boxes[i], yaw: layout.boxes[i].yaw + turn }, stage!.board.boxes.all[i].size);
   const [length, width] = i === 3 ? [RADIO.width, RADIO.depth] : [CARD.width, CARD.height];
@@ -671,7 +742,8 @@ function placeThings(response: number): void {
   const moves = arranged(settings.value.moved[tablePlace()] ?? []);
   const put = (home: Spot | null, [dx, dz, turn]: Move): Spot | undefined => home ? { ...home, x: home.x + dx, z: home.z + dz, yaw: home.yaw + turn } : undefined;
   board.boxes.move(moves.slice(0, 3));
-  props.arrange({ radio: put(layout.radio, moves[3]), mazo: put(layout.deck, moves[4]) }, 0, response);
+  const [, , , radio, deck] = homes();
+  props.arrange({ radio: put(radio, moves[3]), mazo: put(deck, moves[4]) }, 0, response);
 }
 
 /** Se apoyó algo: se guarda el lugar libre más cercano a donde se lo soltó. */
@@ -704,7 +776,9 @@ function relayout(): void {
 }
 
 addEventListener("resize", () => {
-  if (game && (narrow !== upright() || scenic() !== !!layout.radio)) relayout();
+  if (game && (narrow !== upright() || handy() !== !!layout.radio)) relayout();
+  stage?.setWall(look());
+  editor.fit();
   frame(0.25);
 });
 
@@ -824,6 +898,9 @@ async function setUpTable(): Promise<void> {
     edit: () => edit(game ? hud.looks : looksButton),
     hold: HOLD_TO_EDIT,
     get scenic() {
+      return handy();
+    },
+    get editable() {
       return scenic();
     },
     get locked() {
@@ -832,7 +909,7 @@ async function setUpTable(): Promise<void> {
   });
 
   await saved;
-  stage.setWall(scene.value);
+  stage.setWall(look());
   frame(0);
   if (game) {
     // La mesa terminó de cargar con la partida ya empezada.
@@ -849,8 +926,16 @@ async function setUpTable(): Promise<void> {
   }
   stage.wake();
   document.body.dataset.ready = "";
+  if (bench) edit(looksButton);
   await looks.paintWood(stage);
 }
+
+/** Tocarla con las perillas a la vista las cierra: de eso se encarga `useProp`. */
+radio.onRadio = ({ target, clientX, clientY }) => {
+  if (!stage || target !== stage.canvas) return false;
+  const dir = stage.camera.ray((clientX / innerWidth) * 2 - 1, 1 - (clientY / innerHeight) * 2);
+  return stage.props.at(stage.camera.eye, dir)?.id === "radio";
+};
 
 /** La radio abre sus perillas; el mazo se levanta de la mesa. */
 function useProp(id: PropId): void {
@@ -873,7 +958,7 @@ function dressScene(): void {
     if (clip !== page.style.clipPath) page.style.clipPath = clip;
   }
   tag.place(radio.open || editor.open ? null : input.pointed?.name ?? null, input.pointed ? stage.project(input.pointed.at) : [0, 0], input.waiting);
-  if (radio.open) radio.place(stage.project(stage.props.above("radio")), drawer.open ? innerWidth - PANEL : innerWidth);
+  if (radio.open) radio.place(stage.project(stage.props.above("radio")), stage.project(stage.props.foot)[1], drawer.open ? innerWidth - PANEL : innerWidth);
 }
 
 setUpTable().catch((error) => {

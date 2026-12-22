@@ -1,4 +1,4 @@
-import { MAX_LIGHT, MAX_NOTE, untouched, type Note, type SceneEdits, type SceneStore } from "../app/scene-edits.ts";
+import { MAX_LIGHT, MAX_NOTE, untouched, type Arrangement, type Note, type SceneEdits, type SceneStore } from "../app/scene-edits.ts";
 import { h, slider } from "./dom.ts";
 
 /** Algo de la escena que se puede agarrar. Las medidas van en píxeles de pantalla. */
@@ -12,11 +12,19 @@ export interface Handle {
   drop?(): void;
   /** Agarrada de las dos puntas de arriba cambia de tamaño. Con el teclado, más y menos. */
   sizes?: { grab: Handle["grab"]; nudge(by: number): void };
+  /** Se puede sacar del cuadro y volver a traer. */
+  stow?: { away(): void; bring(): void };
   nudge(dx: number, dy: number): void;
 }
 
 export interface EditorHooks {
+  /** Otra página donde poner el panel, para que no tape la escena. */
+  dock: HTMLElement | null;
   screen(): Note["screen"];
+  /** Cómo está puesta la recepción en esta pantalla, y cómo cambiarla. */
+  look(): Arrangement;
+  arrange(patch: Partial<Arrangement>): void;
+  onPhone(): boolean;
   handles(): Handle[];
   /** Qué hay en ese píxel. */
   locate(x: number, y: number): Pick<Note, "point" | "near">;
@@ -25,6 +33,8 @@ export interface EditorHooks {
 }
 
 const SLOP = 4;
+/** Con menos que esto a la vista, algo está afuera del cuadro. */
+const GLIMPSE = 0.15;
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 /** Corre el anotador y deja tocar la escena: luces, cosas que se mueven y comentarios pinchados. */
@@ -42,6 +52,8 @@ export class Editor {
   #pins: { note: Note; el: HTMLElement }[] = [];
   #draft: { note: Note; isNew: boolean; el: HTMLFormElement; text: HTMLTextAreaElement } | null = null;
   #lights = h("div", { class: "editor-lights" });
+  /** Lo que quedó afuera del cuadro. */
+  #away = h("div", { class: "editor-away", hidden: true });
   #hint = h("p", {});
   #state = h("p", { class: "editor-state", role: "status" });
   #reset = h("button", { type: "button", class: "secondary" }, "Restablecer");
@@ -57,10 +69,13 @@ export class Editor {
       { class: "editor", inert: true, tabindex: "-1", "aria-label": "Editar la escena" },
       this.#scene,
       this.#marks,
-      h("div", { class: "editor-panel" }, this.#lights, h("div", { class: "editor-foot" }, h("div", {}, this.#hint, this.#state), h("div", { class: "editor-actions" }, this.#reset, this.#done))),
     );
+    const panel = h("div", { class: "editor-panel" }, this.#lights, this.#away, h("div", { class: "editor-foot" }, h("div", {}, this.#hint, this.#state), h("div", { class: "editor-actions" }, this.#reset, this.#done)));
+    if (hooks.dock) hooks.dock.replaceChildren(panel);
+    else this.el.append(panel);
     this.#scene.addEventListener("click", (e) => this.#clickScene(e));
-    this.#done.addEventListener("click", () => this.close());
+    // Con el panel aparte, el mismo botón vuelve a editar después de probar.
+    this.#done.addEventListener("click", () => (this.open ? this.close() : void this.show(this.#done)));
     this.#reset.addEventListener("click", () => this.#restore());
     this.el.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
@@ -93,9 +108,15 @@ export class Editor {
     this.#handles = [];
     this.#pins = [];
     this.#marks.replaceChildren();
+    this.#dress();
     this.#hooks.closed();
     this.#opener?.focus({ preventScroll: true });
     this.#opener = null;
+  }
+
+  /** Cambió el tamaño de la ventana: en otra pantalla se agarran otras cosas. */
+  fit(): void {
+    if (this.open && !this.holding) this.#build();
   }
 
   /** Acomoda marcos, pinches y el comentario abierto sobre lo que señalan. */
@@ -112,6 +133,7 @@ export class Editor {
       const [x, y] = this.#hooks.project(note.point);
       el.style.transform = `translate(${x}px, ${y}px)`;
     }
+    this.#sort();
     if (this.#draft) {
       const { el, note } = this.#draft;
       const [x, y] = this.#hooks.project(note.point);
@@ -130,25 +152,56 @@ export class Editor {
     this.#marks.replaceChildren();
     this.#handles = this.#hooks.handles().map((handle) => ({ handle, el: this.#handle(handle) }));
     const sizes = this.#handles.some(({ handle }) => handle.sizes);
-    this.#hint.textContent = `${!lobby ? "Arrastrá los listones." : sizes ? "Arrastrá lo de la pared, la radio, la caja o la libreta, que además se agranda de las puntas." : "Arrastrá los banderines y los cuadros."} Un clic en otro lado deja un comentario.`;
-    this.#lights.hidden = !lobby;
+    this.#hint.textContent = `${!lobby ? "Arrastrá los listones." : this.#hooks.dock ? "Arrastrá los cuadros, los banderines, la caja o la libreta, que además se agranda de las puntas. Lo que saques del teléfono queda guardado acá." : sizes ? "Arrastrá lo de la pared, la radio, la caja o la libreta, que además se agranda de las puntas." : "Arrastrá los banderines y los cuadros."} Un clic en otro lado deja un comentario.`;
     this.#buildLights();
+    this.#dress();
     this.#paint();
   }
 
   #buildLights(): void {
-    const { light } = this.#store.value;
+    const { light } = this.#hooks.look();
     const knob = (label: string, key: keyof SceneEdits["light"]) =>
       slider({
         label, min: 0, max: MAX_LIGHT * 100, snap: 100, value: Math.round(light[key] * 100),
-        onInput: (percent) => this.#change({ light: { ...this.#store.value.light, [key]: percent / 100 } }),
+        onInput: (percent) => {
+          this.#before = null;
+          this.#hooks.arrange({ light: { ...this.#hooks.look().light, [key]: percent / 100 } });
+        },
       });
     this.#lights.replaceChildren(knob("Luz ambiente", "ambient"), knob("Bombillas de la pared", "lamps"));
   }
 
-  #change(patch: Partial<SceneEdits>): void {
-    this.#before = null;
-    this.#store.set(patch);
+  /** Qué se ve del panel. Aparte de la escena, queda puesto aunque se la esté probando. */
+  #dress(): void {
+    const lobby = this.#hooks.screen() === "recepcion";
+    const resting = !!this.#hooks.dock && !this.open;
+    this.#lights.hidden = !lobby || resting;
+    this.#reset.hidden = this.#hint.hidden = resting;
+    if (resting) this.#away.hidden = true;
+    this.#done.textContent = !this.#hooks.dock ? "Listo" : this.open ? "Probar" : "Seguir editando";
+  }
+
+  /** Lo que se fue del cuadro se ofrece en el panel. */
+  #sort(): void {
+    const out = this.#handles.filter(({ handle }) => {
+      if (!handle.stow || this.holding) return false;
+      const { x, y, width, height } = handle.box();
+      const seen = Math.max(0, Math.min(innerWidth, x + width) - Math.max(0, x)) * Math.max(0, Math.min(innerHeight, y + height) - Math.max(0, y));
+      return seen < GLIMPSE * width * height || !width;
+    });
+    if (this.holding) return;
+    const ids = out.map(({ handle }) => handle.id).join();
+    if (ids === this.#away.dataset.ids) return;
+    this.#away.dataset.ids = ids;
+    this.#away.hidden = !out.length;
+    this.#away.replaceChildren(
+      h("h3", {}, "Guardados. Tocá uno para colgarlo"),
+      h("div", {}, ...out.map(({ handle, el }) => h("button", { type: "button", class: "chip", on: { click: () => {
+        this.#before = null;
+        handle.stow!.bring();
+        el.focus({ preventScroll: true });
+      } } }, handle.label))),
+    );
   }
 
   #paint(): void {
@@ -168,13 +221,11 @@ export class Editor {
   }
 
   #restore(): void {
-    const { light, pennants, frames, ribbons, desk } = this.#store.value;
-    if (this.#before) this.#change(this.#before);
-    else {
-      const fresh = untouched();
-      this.#before = this.#hooks.screen() === "recepcion" ? { light, pennants, frames, desk } : { ribbons };
-      this.#store.set(this.#hooks.screen() === "recepcion" ? { light: fresh.light, pennants: fresh.pennants, frames: fresh.frames, desk: fresh.desk } : { ribbons: fresh.ribbons });
-    }
+    const pick = (from: SceneEdits): Partial<SceneEdits> =>
+      this.#hooks.screen() === "partida" ? { ribbons: from.ribbons } : this.#hooks.onPhone() ? { phone: from.phone } : { light: from.light, pennants: from.pennants, frames: from.frames, desk: from.desk };
+    const back = this.#before;
+    this.#before = back ? null : pick(this.#store.value);
+    this.#store.set(back ?? pick(untouched()));
     this.#buildLights();
   }
 
@@ -207,12 +258,15 @@ export class Editor {
       moved = true;
       follow(e.clientX, e.clientY);
     });
-    const drop = () => {
+    const drop = (e: PointerEvent) => {
       if (!follow) return;
       follow = null;
       this.holding = false;
+      const outside = e.clientX < 0 || e.clientY < 0 || e.clientX > innerWidth || e.clientY > innerHeight;
+      if (moved && outside && e.type === "pointerup") handle.stow?.away();
       if (moved && !sizing) handle.drop?.();
       delete el.dataset.held;
+      this.place();
     };
     el.addEventListener("pointerup", drop);
     el.addEventListener("pointercancel", drop);

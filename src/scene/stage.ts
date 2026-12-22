@@ -26,7 +26,8 @@ import { paintCover } from "./cover-art.ts";
 import { COVER, PAGE } from "./cover.ts";
 import { PROP_PARTS, Props, paintProps, propMesh } from "./props.ts";
 import { RIBBON_STRIDE, RIBBON_VERTICES, Ribbon, BAND, TEXT_SPAN, ribbonIndices } from "./ribbon.ts";
-import { FRAMES, PENNANTS, framed, frameNear, hang } from "./wall.ts";
+import { TROPHY, TROPHY_HALF, Trophy, inkFont, paintResult, type Result } from "./trophy.ts";
+import { FRAMES, PENNANTS, UPRIGHT, framed, frameNear, hang } from "./wall.ts";
 import { leash, pulled, turned, type Hem, type Hems, type P, type Pull } from "./cloth.ts";
 import { BOXES, HEADS, LABEL, MATCHES, drawLabel, headPaste } from "./styles.ts";
 import bakeShader from "./shaders/bake.wgsl";
@@ -115,7 +116,13 @@ export class Stage {
   /** 1: recepción, con fondo desenfocado; 0: juego. */
   readonly lobby = new Spring(1, 0.8);
   readonly lines = [new Spring(0, 0.5), new Spring(0, 0.5)] as const;
+  /** El cuadro de la partida ganada. */
+  readonly trophy = new Trophy();
+  /** Su tinta. Se hace la primera vez que alguien gana. */
+  #ink: ReturnType<typeof mippedTexture> | null = null;
   reducedMotion = false;
+  /** Hasta dónde llega para el fondo lo que hay en la partida, si pasa el tablero: ahí también tiene que haber sombra. */
+  far = 0;
 
   #gpu: Gpu;
   #screen: ReturnType<typeof surface>;
@@ -135,6 +142,12 @@ export class Stage {
   #barShift = Number.NaN;
   #wall = { light: { ambient: 1, lamps: 1 }, pennants: {} as WallLook["pennants"], frames: {} as WallLook["frames"] };
   #wallChanged = false;
+  /** El cuadro de la partida ganada se movió, o cambió su luz, desde el último cuadro. */
+  #swung = false;
+  /** Cómo estaba colgado en el mapa de sombra: afuera, o con esa inclinación. */
+  #lean = Number.POSITIVE_INFINITY;
+  /** Dónde cuelga cada banderín y cada cuadro con este ancho de pantalla. */
+  #hung: number[][] = [];
   #grain = 0;
   #flicker = 0;
   #boxes: [BoxId | null, BoxId | null] = [null, null];
@@ -241,13 +254,14 @@ export class Stage {
       light_proj: mul(ortho(-46, 46, -46, 46, 20, 140), lookAt(add([3, 3, -58], scale(BAR_KEY, 80)), [3, 3, -58])),
       key: [...BAR_KEY, 1 / 3072],
       shift: [0, 1, 1, 0],
-      hung: [...PENNANTS, ...FRAMES].map(({ x, y }) => [x, y, 0, 0]),
+      hung: [...PENNANTS, ...FRAMES, TROPHY, TROPHY].map(({ x, y }) => [x, y, 0, 0]),
+      win: [0, 0, 0, 0],
     });
     const barMips = sampler(gpu, { minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8 });
     const bar = draw(gpu, {
       label: "bar", shader: barShader,
       geometry: this.#geometry(room, BAR_STRIDE, { position: 0, normal: 12, uv: 24, tint: 32, material: 44, anchor: 48 }, "bar"),
-      set: { scene, bar: barUniform, shadow_map: barShadow.depth!, shadow_cmp: compare, sheet, smp: barMips },
+      set: { scene, bar: barUniform, shadow_map: barShadow.depth!, shadow_cmp: compare, sheet, smp: barMips, note: sheet },
     });
     const barDepth = draw(gpu, {
       label: "bar-sombra", shader: barDepthShader, depth: { bias: 2, biasSlopeScale: 1.6 },
@@ -624,6 +638,21 @@ export class Stage {
     this.wake();
   }
 
+  /** Pinta el resultado, lo cuelga en la pared y prende el bar. La cámara la mueve quien llama. */
+  async win(result: Result, still: () => boolean): Promise<boolean> {
+    await inkFont(Object.values(result).flat().join(""));
+    if (!still()) return false;
+    const art = paintResult(result, PHONE ? 84 : 112);
+    this.#ink ??= mippedTexture(this.#gpu, [art.width, art.height], "resultado");
+    upload(this.#gpu, art, this.#ink);
+    buildMips(this.#gpu, this.#ink);
+    this.#r.bar.set({ note: this.#ink });
+    this.trophy.hang(this.reducedMotion);
+    this.lobby.target = 1;
+    this.wake();
+    return true;
+  }
+
   /** Cuánto se abren (o se cierran) los costados del bar con este ancho de pantalla. */
   get shift(): number {
     return Math.round(clamp((this.camera.aspect - 1.6) * 23.6, -9, 9) * 4) / 4;
@@ -796,6 +825,9 @@ export class Stage {
     active = board.step(dt) || active;
     active = fire.step(dt, board.bodies, camera.up, this.reducedMotion) || active;
     active = this.props.step(dt) || active;
+    const swinging = this.trophy.step(dt);
+    if (swinging) this.#swung = true;
+    active = swinging || active;
     for (const ribbon of this.ribbons) active = ribbon.step(dt) || active;
     const springs = [...this.#hems, ...this.#pulls.flatMap((p) => [p.x, p.z, p.turn, p.ruffle]), ...this.#laid, this.#spread, ...this.hover, ...this.ghost, ...this.lines, this.lobby, ...this.states.flatMap((s) => [s.opacity, s.change])];
     if (this.#swap) springs.push(this.#swap);
@@ -811,7 +843,8 @@ export class Stage {
 
   #region(): { center: V3; radius: number; rect: [number, number, number, number] } {
     const k = clamp(this.lobby.value);
-    const a: Rect = this.board.layout.area;
+    const { area } = this.board.layout;
+    const a: Rect = { ...area, z0: Math.min(area.z0, this.far) };
     const center: V3 = [lerp((a.x0 + a.x1) / 2, 0, k), 0, lerp((a.z0 + a.z1) / 2, 0, k)];
     const radius = lerp(Math.hypot(a.x1 - a.x0, a.z1 - a.z0) / 2 + 2.5, this.props.visible ? 18 : 13.5, k);
     const w = Math.max(a.x1 - a.x0 + 9, 40);
@@ -924,7 +957,7 @@ export class Stage {
     r.present.set({
       o: {
         size: this.#screen.size, exposure: lerp(1.08, 1.45, lobby), bloom: 0.045 + 0.07 * fire.heat,
-        focus: [lerp(sharp, Math.hypot(...sub(shown.aloft, camera.eye)), clamp(shown.lift.value)), 3.2, lobby * 0.36, lerp(0.42, 0.58, lobby)],
+        focus: [lerp(lerp(sharp, Math.hypot(...sub(shown.aloft, camera.eye)), clamp(shown.lift.value)), Math.abs(TROPHY.z - camera.eye[2]), clamp(this.trophy.gaze.value)), 3.2, lobby * 0.36, lerp(0.42, 0.58, lobby)],
         time: this.#time % 64,
         grain: this.#grain,
         grain_size: Math.max(1, (this.#screen.size[0] / Math.max(1, this.canvas.clientWidth)) * 1.15),
@@ -933,23 +966,34 @@ export class Stage {
 
     // En pantallas anchas la puerta y el cuadro se abren; en angostas se arriman al centro.
     const { shift } = this;
-    const relight = lobby > 0.02 && (shift !== this.#barShift || this.#wallChanged);
-    if (relight) {
-      this.#barShift = shift;
-      this.#wallChanged = false;
+    const { trophy } = this;
+    const rehung = shift !== this.#barShift || this.#wallChanged;
+    // Mientras se hamaca, en el teléfono la sombra del cuadro espera: se vuelve a hacer cuando se queda quieto.
+    const lean = trophy.shown ? trophy.tilt.value : Number.POSITIVE_INFINITY;
+    const relight = lobby > 0.02 && (rehung || (lean !== this.#lean && (!PHONE || trophy.tilt.settled())));
+    if (relight) this.#lean = lean;
+    if (lobby > 0.02 && (rehung || relight || this.#swung)) {
+      this.#swung = false;
       const { light, pennants, frames } = this.#wall;
-      r.barUniform.set({
-        shift: [shift, level(light.ambient), level(light.lamps), 0],
-        hung: [
+      if (rehung) {
+        this.#barShift = shift;
+        this.#wallChanged = false;
+        this.#hung = [
           ...PENNANTS.map((p) => {
             const [x, y] = pennants[p.id] ?? [p.x, p.y];
             return [hang(x, shift), y, 0, 0];
           }),
           ...FRAMES.map((p) => {
             const [x, y] = frames[p.id] ?? [p.x, p.y];
-            return [hang(x, shift, frameNear(shift)), framed(p, x, shift) ? y : 400, 0, 0];
+            return [hang(x, shift, frameNear(shift)), framed(p, x, shift, this.camera.aspect < UPRIGHT) ? y : 400, 0, 0];
           }),
-        ],
+        ];
+      }
+      const high = trophy.shown ? TROPHY.y : 400;
+      r.barUniform.set({
+        shift: [shift, level(light.ambient), level(light.lamps), 0],
+        hung: [...this.#hung, [TROPHY.x, high, trophy.tilt.value, TROPHY_HALF[1] + 0.3], [TROPHY.x, high, 0, 0]],
+        win: [clamp(trophy.lamp.value, 0, 1.2), trophy.written, 0, 0],
       });
     }
 

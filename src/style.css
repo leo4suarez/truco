@@ -14,6 +14,8 @@
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --margen: clamp(24px, 5.6vw, 88px);
   --cajon: 392px;
+  --arriba: env(safe-area-inset-top, 0px);
+  --abajo: env(safe-area-inset-bottom, 0px);
   color-scheme: dark;
   accent-color: var(--fosforo);
 }
@@ -237,15 +239,18 @@ body:not([data-screen="partida"]) .hud { opacity: 0; visibility: hidden; transit
 }
 .hint[data-open] { opacity: 1; transform: translate(-50%, 0); transition-duration: 300ms; }
 
-/* ------------------------------------------------------------ pantalla grande: se maneja tocando la escena */
+/* ------------------------------------------------------------ pantalla grande y teléfono parado: se maneja tocando la escena */
 
 .escena, body:not([data-scenic]) .past { display: none; }
-body[data-scenic] .escena { display: inline-flex; }
+body:is([data-scenic], [data-parado]) .escena { display: inline-flex; }
 body[data-scenic] .barra { display: none; }
 /* Lo reemplaza una cosa de la mesa. Con el teclado sigue estando: aparece al llegarle el foco. */
-body[data-scenic] .suplente:not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
-body[data-scenic] .bar > div:nth-child(2) .bar-button { transition: transform 160ms var(--ease-out), background-color 160ms ease, opacity 200ms ease, visibility 0s; }
-body[data-scenic] .bar > div:nth-child(2):not(:has(:enabled)) .bar-button { opacity: 0; visibility: hidden; transition: opacity 200ms ease, visibility 0s 200ms; }
+:is(body[data-scenic] .suplente, body[data-parado] .hud .suplente, body[data-parado] .cajita):not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+body:is([data-scenic], [data-parado]) .bar > div:nth-child(2) .bar-button { transition: transform 160ms var(--ease-out), background-color 160ms ease, opacity 200ms ease, visibility 0s; }
+body[data-scenic] .bar > div:nth-child(2):not(:has(:enabled)) .bar-button, body[data-parado] .bar .bar-button:disabled { opacity: 0; visibility: hidden; transition: opacity 200ms ease, visibility 0s 200ms; }
+/* En el teléfono el medio es del mazo: Deshacer va a su izquierda, con Rehacer abajo. */
+body[data-parado] .bar { grid-template-columns: auto 1fr; padding-top: calc(12px + var(--arriba)); }
+body[data-parado] .bar > div:nth-child(2) { order: -1; flex-direction: column; align-items: flex-start; }
 
 .tag {
   position: fixed;
@@ -378,34 +383,39 @@ body[data-looks]:not([data-scenic]) .lobby-bar { opacity: 0; visibility: hidden;
 
 /* ------------------------------------------------------------ ganador */
 
+/* El resultado está en el cuadro de la pared; acá quedan los botones, abajo. */
 .winner {
   position: fixed;
   inset: 0;
   display: grid;
-  align-items: center;
+  align-items: end;
+  justify-items: center;
   pointer-events: none;
-  opacity: 0;
   visibility: hidden;
-  transition: opacity 220ms var(--ease-out), visibility 0s 220ms;
+  transition: visibility 0s 220ms;
 }
-.winner::before { content: ""; position: absolute; inset: 0; background: linear-gradient(var(--hacia), transparent 40%, rgb(12 8 5 / 0.86) 62%, rgb(12 8 5 / 0.95)); }
-.winner[data-loser="right"] { --hacia: 90deg; justify-items: end; }
-.winner[data-loser="left"] { --hacia: 270deg; justify-items: start; }
-.winner[data-open] { opacity: 1; visibility: visible; transition: opacity 480ms var(--ease-out), visibility 0s; }
-.winner-text { position: relative; display: grid; justify-items: start; gap: 14px; width: 43vw; padding-right: var(--margen); }
-.winner[data-loser="left"] .winner-text { padding: 0 0 0 var(--margen); }
+.winner::before { content: ""; position: absolute; inset: auto 0 0; height: 240px; background: linear-gradient(0deg, rgb(12 8 5 / 0.88), rgb(12 8 5 / 0.62) 45%, transparent); opacity: 0; transition: opacity 220ms var(--ease-out); }
+.winner[data-open] { visibility: visible; transition: visibility 0s; }
+.winner[data-open]::before { opacity: 1; transition-duration: 480ms; }
+.winner-text { position: relative; display: grid; justify-items: center; gap: 10px; padding: 0 16px calc(20px + var(--abajo)); }
 .winner-text > * { opacity: 0; transform: translateY(14px); transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
-.winner[data-open] .winner-text > * { opacity: 1; transform: none; transition-duration: 520ms; }
-.winner[data-open] .winner-text > :nth-child(2) { transition-delay: 50ms; }
-.winner[data-open] .winner-text > :nth-child(3) { transition-delay: 90ms; }
-.winner[data-open] .winner-text > :nth-child(4) { transition-delay: 130ms; }
-.winner[data-open] .winner-text > :nth-child(5) { transition-delay: 180ms; }
+/* Aparecen cuando la cámara ya va llegando, pero se pueden tocar desde el principio. */
+.winner[data-open] .winner-text > * { opacity: 1; transform: none; transition-duration: 520ms; transition-delay: 320ms; }
+.winner[data-open] .winner-text > :last-child { transition-delay: 390ms; }
 .winner[data-open] .winner-text { pointer-events: auto; }
-.winner h2 { width: 100%; font-size: clamp(32px, 3.8vw, 62px); outline: 0; }
-.winner canvas { display: block; width: 100%; height: auto; margin-top: 10px; }
-.final { font-weight: 700; font-size: clamp(22px, 2vw, 32px); line-height: 1.1; }
-.series { color: var(--tiza-media); }
-.winner-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.winner h2 { font-size: 32px; outline: 0; }
+body[data-ready] .escrito { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.winner-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.winner-actions > * { min-width: 132px; }
+/* Con el teléfono acostado no hay alto: los botones van al costado. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .winner { align-items: center; justify-items: end; }
+  .winner::before { inset: 0 0 0 auto; width: 320px; height: auto; background: linear-gradient(270deg, rgb(12 8 5 / 0.88), rgb(12 8 5 / 0.62) 60%, transparent); }
+  .winner-text { width: 260px; padding: 0 24px 0 0; }
+  .winner-text .quiet { text-wrap: balance; }
+}
+/* La partida terminó: Deshacer y Salir están con el cuadro. */
+body[data-won] .bar { opacity: 0; visibility: hidden; transition: opacity 200ms var(--ease-out), visibility 0s 200ms; }
 
 /* ------------------------------------------------------------ cajón */
 
@@ -554,9 +564,12 @@ input[type="range"]::-moz-range-thumb { width: 20px; height: 14px; border: 0; bo
 body[data-editing] .reception { overflow: hidden; visibility: hidden; transition: visibility 0s 420ms; }
 body[data-editing] .reception > * { pointer-events: none; }
 /* En pantalla grande la libreta se queda, para ver cómo se lee al cambiarla de tamaño. */
-body[data-editing][data-scenic] .setup { visibility: visible; }
+body[data-editing]:is([data-scenic], [data-banco]) .setup { visibility: visible; }
 body[data-editing] .lobby-bar, body[data-editing] .bar { transform: translateY(-90px); }
 body[data-editing] .lobby-bar, body[data-editing] .hud, body[data-editing] .winner { opacity: 0; visibility: hidden; pointer-events: none; transition: transform 420ms var(--ease-drawer), opacity 260ms var(--ease-out), visibility 0s 420ms; }
+
+/* Acomodando la del teléfono, los botones quedan a la vista: hay que saber qué tapan. */
+body[data-editing][data-banco] .lobby-bar { transform: none; opacity: 0.6; visibility: visible; }
 
 .editor { position: fixed; inset: 0; z-index: 4; overflow: hidden; outline: none; opacity: 0; visibility: hidden; transition: opacity 200ms var(--ease-out), visibility 0s 200ms; }
 body[data-editing] .editor { opacity: 1; visibility: visible; transition: opacity 260ms var(--ease-out) 160ms, visibility 0s; }
@@ -636,6 +649,10 @@ body[data-editing] .editor { opacity: 1; visibility: visible; transition: opacit
 body[data-editing] .editor-panel { transform: translate(-50%, 0); transition: transform 420ms var(--ease-drawer) 80ms; }
 .editor-lights { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
 .editor-lights h3 { font-weight: 600; font-size: 15px; line-height: 1.3; }
+.editor-away h3 { margin-bottom: 9px; font-weight: 600; font-size: 15px; line-height: 1.3; }
+.editor-away > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 7px 12px 8px; border-radius: 8px; background: rgb(243 234 217 / 0.12); font-weight: 600; font-size: 15px; line-height: 1.2; transition: transform 160ms var(--ease-out), background-color 160ms ease; }
+.chip:active { transform: scale(0.97); }
 .editor-foot { display: flex; align-items: center; justify-content: space-between; gap: 24px; font-size: 15px; line-height: 1.35; }
 .editor-foot p { text-wrap: pretty; }
 .editor-state { color: var(--tiza-media); font-size: 14px; }
@@ -646,6 +663,7 @@ body[data-editing] .editor-panel { transform: translate(-50%, 0); transition: tr
 @media (hover: hover) and (pointer: fine) {
   .handle:hover { border-color: var(--tiza); background: rgb(243 234 217 / 0.08); }
   .handle:hover span, .pin:hover .pin-text { opacity: 1; }
+  .chip:hover { background: rgb(243 234 217 / 0.2); }
 }
 
 /* ------------------------------------------------------------ cambió el código (sólo en `npm run celular`) */
@@ -674,9 +692,6 @@ body[data-editing] .editor-panel { transform: translate(-50%, 0); transition: tr
   .editor-lights { grid-template-columns: 1fr; gap: 10px; }
   .editor-foot { flex-direction: column; align-items: stretch; gap: 12px; }
   .editor-actions > * { flex: 1; }
-  .winner { align-items: end; }
-  .winner::before { background: linear-gradient(180deg, transparent 20%, rgb(12 8 5 / 0.9) 58%); }
-  .winner-text, .winner[data-loser="left"] .winner-text { width: 100%; padding: 0 var(--margen) calc(36px + env(safe-area-inset-bottom)); }
 }
 /* Teléfono parado: Estética sube desde abajo y deja ver la mesa arriba. */
 @media (max-width: 620px) and (orientation: portrait) {

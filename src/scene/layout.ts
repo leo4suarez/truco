@@ -63,11 +63,24 @@ export interface Layout {
   states: [Rect, Rect];
   slots: [Slot[], Slot[]];
   boxes: [BoxPose, BoxPose, BoxPose];
-  /** En pantallas grandes, la radio de canto a la izquierda y el mazo a la derecha. */
+  /** La radio de canto a la izquierda y el mazo a la derecha. En el teléfono parado van arriba, por encima de los listones. */
   radio: Spot | null;
   deck: Spot | null;
   /** Líneas de tiza: la del medio y, de a 30, la que separa malas de buenas en cada lado. */
   lines: [number, number, number, number][];
+}
+
+/** Lo que ocupan el mazo y la radio arriba de los listones, en el teléfono parado. */
+const ROOF = 11.4;
+
+/**
+ * En el teléfono sobra alto: el mazo y la radio van contra el borde de arriba de la pantalla, el mazo al medio.
+ * `far` es la mesa que se ve más al fondo y `half` hasta dónde llega a los costados. Si no sobra, quedan pegados a los listones.
+ */
+export function aloft({ radio, deck }: Layout, far: number, half: number): { radio: Spot; deck: Spot } | null {
+  if (!radio || !deck) return null;
+  const up = Math.min(deck.z, far + 6.2) - deck.z;
+  return { deck: { ...deck, z: deck.z + up }, radio: { ...radio, x: Math.max(8.6, half - 6.7), z: radio.z + up } };
 }
 
 /** Largo y ancho de una caja, en veces la común. */
@@ -124,7 +137,7 @@ const AWAY = (x: number, z: number): BoxPose => ({ x, y: 0, z, yaw: 0, roll: 0, 
  * Cada equipo lleva una sola columna: los cuadrados se apilan de arriba hacia abajo, nunca al costado.
  * De a 15 son tres; de a 30, seis, con la raya que separa malas de buenas a la mitad.
  * `narrow`, para el teléfono parado: columnas juntas y las cajas abajo, que a los costados no hay lugar.
- * `props` hace lugar para la radio y el mazo, que en pantallas grandes reemplazan a los botones.
+ * `props` hace lugar para la radio y el mazo, que en pantallas grandes y en el teléfono parado reemplazan a los botones.
  */
 export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, forms: Forms = [COMMON, COMMON], props = false): Layout {
   const center = boxMode === "centro";
@@ -150,7 +163,8 @@ export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, 
   // En el teléfono las paradas necesitan, además, lugar para abrirse hacia arriba.
   const taller = narrow ? Math.max(0, ...used.map((i) => (forms[i].tall ? sizes[i].length * (1 + TRAY) - base.width - 1.2 : 0))) : 0;
   const boxZ = narrow ? bottom + 2 + deep + taller : center ? last + (big ? 1.6 : 2.1) : last - (big ? 1.6 : 0.8);
-  const half = narrow || center ? Math.max(column + 7.4 * scale, props ? column + HALF_SIDE + 8.8 : 0) : boxX + 3;
+  const half = narrow || center ? Math.max(column + 7.4 * scale, props && !narrow ? column + HALF_SIDE + 8.8 : 0) : boxX + 3;
+  const over = top - 0.6 - 4.75;
   const aside = big ? 1 : -3.1;
   const divide = big ? (rows[2] + rows[3]) / 2 : 0;
   const reach = HALF_SIDE + 1.1;
@@ -162,7 +176,7 @@ export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, 
     view,
     boxMode,
     forms,
-    area: { x0: -half, z0: top, x1: half, z1: center || narrow ? boxZ + deep + 0.5 : bottom },
+    area: { x0: -half, z0: narrow && props ? top - ROOF : top, x1: half, z1: center || narrow ? boxZ + deep + 0.5 : bottom },
     names: [{ x: -column, z: ribbon, scale }, { x: column, z: ribbon, scale }],
     states: [strip(-column), strip(column)],
     slots: [stack(-column, 1), stack(column, 11)],
@@ -173,8 +187,8 @@ export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, 
           place({ x: boxX, y: 0, z: boxZ, yaw: -0.05, roll: 0, opens: -1 }, 1),
           AWAY(0, 58),
         ],
-    radio: props ? { x: 1.7 - half, y: 0, z: aside, yaw: Math.PI / 2 - 0.05 } : null,
-    deck: props ? { x: half - 3.7, y: 0, z: aside, yaw: -0.07 } : null,
+    radio: !props ? null : narrow ? { x: 8.6, y: 0, z: over + 0.2, yaw: -0.09 } : { x: 1.7 - half, y: 0, z: aside, yaw: Math.PI / 2 - 0.05 },
+    deck: !props ? null : narrow ? { x: 0, y: 0, z: over, yaw: -0.04 } : { x: half - 3.7, y: 0, z: aside, yaw: -0.07 },
     lines: [
       [0, top + 1, 0, center && !narrow ? boxZ - (forms[0].tall ? sizes[0].length * (1 + TRAY) - deep + 1.2 : 4) : bottom - 0.6],
       [-column - reach, divide, -column + reach, divide],
@@ -252,7 +266,9 @@ export function settle(at: readonly [number, number], foot: ReturnType<typeof fo
     const depth = Math.min(nearLeft[1] - foot.hz - foot.z - air, Math.max(farLeft[1] + foot.hz - foot.z + air, z));
     const k = (depth + foot.z - farLeft[1]) / (nearLeft[1] - farLeft[1]);
     const [x0, x1] = [farLeft[0] + (nearLeft[0] - farLeft[0]) * k, farRight[0] + (nearRight[0] - farRight[0]) * k];
-    return [Math.min(x1 - foot.hx - foot.x - air, Math.max(x0 + foot.hx - foot.x + air, x)), depth];
+    const [low, high] = [x0 + foot.hx - foot.x + air, x1 - foot.hx - foot.x - air];
+    // Más ancho que lo que se ve: al medio.
+    return [low > high ? (low + high) / 2 : Math.min(high, Math.max(low, x)), depth];
   };
   const free = (x: number, z: number) => rocks.every((r) => x + foot.x + foot.hx < r.x0 || x + foot.x - foot.hx > r.x1 || z + foot.z + foot.hz < r.z0 || z + foot.z - foot.hz > r.z1);
   const wanted = inside(...at);

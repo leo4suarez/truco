@@ -95,7 +95,8 @@ export function propMesh(): Mesh {
   }
   m.anchor = PART.card;
   m.tablet([-CARD.width / 2, -CARD.height / 2, 0], [CARD.width / 2, CARD.height / 2, 0.035], 0.42, 0.012, "edge", rgb("#f1ebdc"));
-  cardBack(m, [0, 0, 0.037]);
+  // Despegado del canto: con el teléfono la cámara está más lejos y, más cerca, se pelean por el mismo lugar.
+  cardBack(m, [0, 0, 0.05]);
   return m.build();
 }
 
@@ -384,6 +385,12 @@ export class Props {
   above(id: PropId): V3 {
     const { pos, quat } = this.all[id];
     return add(pos, rotate(quat, id === "radio" ? [0, H + 0.6, 0] : id === "mazo" ? [0, CARD.pile, -CARD.height / 2 - 0.4] : scale(TOP, this.size.value)));
+  }
+
+  /** El pie de la radio, del lado de quien mira: lo más abajo que se la ve. */
+  get foot(): V3 {
+    const { pos, quat } = this.all.radio;
+    return corners(pos, quat, ...RADIO_BOUNDS).filter(([, y]) => y < 1).reduce((a, b) => (b[2] > a[2] ? b : a));
   }
 
   matrices(out: Float32Array): void {

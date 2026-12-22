@@ -88,6 +88,12 @@ function depthAt(shot: Shot, ny: number): number {
   return shot.target[2] + Math.cos(shot.elevation) * shot.distance - height / Math.tan(down);
 }
 
+/** La mesa que se ve a esa altura de la pantalla (en −1…1): a qué `z` está y hasta dónde llega a los costados. */
+export function rim(shot: Shot, aspect: number, ny: number): { z: number; half: number } {
+  const z = depthAt(shot, ny);
+  return { z, half: visible(shot, aspect, 1, z)[1] - shot.target[0] };
+}
+
 /** Las cuatro puntas de la mesa que entran en pantalla. */
 export function seen(shot: Shot, aspect: number, right: number): P[] {
   // En la recepción la cámara mira casi al ras: arriba de todo no hay mesa.

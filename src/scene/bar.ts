@@ -13,6 +13,8 @@ import { Mesher, rgb, type Rgb, type UvRect } from "./mesher.ts";
 import { PENNANT, paintPennant, type ClubId } from "./pennants.ts";
 import { picture } from "./picture.ts";
 import { PHONE } from "./device.ts";
+import { PAGE } from "./cover.ts";
+import { TROPHY, TROPHY_HALF } from "./trophy.ts";
 import { BACK, FRAMES, PENNANTS, WAINSCOT, type FrameId } from "./wall.ts";
 
 type Ctx = CanvasRenderingContext2D;
@@ -322,12 +324,42 @@ function hangingLamp(m: Mesher, x: number, y: number, z: number, r: number): voi
   m.sphere([x, y, z], r, "light", [1, 0.76, 0.42], 28);
 }
 
+/** El cuadro de la partida ganada, en (0, 0): madera oscura, filete dorado y la hoja apenas torcida sobre paño verde. */
+function trophy(m: Mesher): void {
+  const [x1, y1] = TROPHY_HALF;
+  const z = BACK + 0.05;
+  /** Una varilla que da la vuelta con las esquinas a inglete. Cada punto de su corte: cuánto entra y cuánto sobresale. */
+  const moulding = (cut: readonly (readonly [number, number])[], kind: "wood" | "metal", tint: Rgb) => {
+    const corner = (k: number, [inset, out]: readonly [number, number]): V3 => [(k === 1 || k === 2 ? 1 : -1) * (x1 - inset), (k > 1 ? 1 : -1) * (y1 - inset), z + out];
+    let grain = 0;
+    for (let k = 0; k < 4; k++)
+      cut.slice(1).forEach((next, i) => {
+        const [from, to] = [cut[i], next];
+        const after = (k + 1) % 4;
+        const across = Math.hypot(to[0] - from[0], to[1] - from[1]);
+        m.quad([corner(k, from), corner(after, from), corner(after, to), corner(k, to)], kind, tint, [k * 31, grain, k * 31 + 2 * (k % 2 ? y1 : x1), grain + across]);
+        grain += across;
+      });
+  };
+  const { rail, lip } = TROPHY;
+  moulding([[0, 0], [0, 0.5], [0.1, 0.74], [0.3, 0.86], [0.46, 0.84], [0.62, 0.68], [rail, 0.5], [rail, 0.3]], "wood", WOOD.dark);
+  moulding([[rail, 0.3], [rail, 0.52], [rail + 0.05, 0.58], [rail + lip - 0.04, 0.54], [rail + lip, 0.44], [rail + lip, 0.15]], "metal", BRASS);
+  // El dibujo va en centímetros de hoja, así que el paño queda en los que sobran alrededor.
+  const [a, b] = [x1 - rail, y1 - rail];
+  const turn = 0.012;
+  const at = (x: number, y: number): [number, number] => [PAGE.width / 2 + x * Math.cos(turn) - y * Math.sin(turn), PAGE.height / 2 - (x * Math.sin(turn) + y * Math.cos(turn))];
+  const n: V3 = [0, 0, 1];
+  const v = ([[-a, -b], [a, -b], [a, b], [-a, b]] as const).map(([x, y]) => m.vertex([x, y, z + 0.2], n, at(x, y), WHITE, "note"));
+  m.triangle(v[0], v[1], v[2]);
+  m.triangle(v[0], v[2], v[3]);
+}
+
 /** Lámpara de cuadro: brazo curvo y pantalla de chapa, prendida sobre la foto. */
-function pictureLamp(m: Mesher, x: number, y: number): void {
+function pictureLamp(m: Mesher, x: number, y: number, bulb: "light" | "spot" = "light"): void {
   const z = BACK;
   m.tube([[x, y + 0.7, z], [x, y + 1.7, z + 0.7], [x, y + 1.9, z + 1.7], [x, y + 1.5, z + 2.5]], 0.12, "metal", BRASS, 10);
   m.lathe([x, y + 0.45, z + 2.5], [[1.75, 0], [1.7, 0.06], [0.95, 0.55], [0.34, 0.85], [0.3, 1.15], [0.02, 1.2]], "metal", rgb("#e8e4d8"), 26);
-  m.sphere([x, y + 0.42, z + 2.5], 0.5, "light", [1, 0.84, 0.56], 16);
+  m.sphere([x, y + 0.42, z + 2.5], 0.5, bulb, [1, 0.84, 0.56], 16);
 }
 
 /** Silla de Viena: dos arcos de madera curvada y el asiento. */
@@ -358,7 +390,7 @@ export function buildBar(): ReturnType<Mesher["build"]> {
   const m = new Mesher();
   // Pared del fondo: el borde izquierdo es la esquina de la ochava y se mueve con ella.
   m.anchor = 0;
-  m.quad([[CORNER - 14, -14, BACK], [80, -14, BACK], [80, 30, BACK], [CORNER - 14, 30, BACK]], "plaster", WHITE);
+  m.quad([[CORNER - 14, -14, BACK], [80, -14, BACK], [80, 60, BACK], [CORNER - 14, 60, BACK]], "plaster", WHITE);
   wainscot(m);
   shelves(m);
 
@@ -372,6 +404,11 @@ export function buildBar(): ReturnType<Mesher["build"]> {
     // La lámpara va con el cuadro: si se lo mueve, lo sigue alumbrando.
     if (it.id === "diego") pictureLamp(m, 0, it.height / 2 + it.rail);
   });
+
+  m.anchor = HUNG + PENNANTS.length + FRAMES.length;
+  trophy(m);
+  m.anchor++;
+  pictureLamp(m, 0, TROPHY_HALF[1], "spot");
 
   m.anchor = 1;
   neighbour(m, 30, -44);

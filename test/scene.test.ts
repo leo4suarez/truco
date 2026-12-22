@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { SceneStore, parseEdits, untouched, type Note } from "../src/app/scene-edits.ts";
+import { SceneStore, arrangement, parseEdits, rearranged, untouched, type Note } from "../src/app/scene-edits.ts";
+import { TROPHY, TROPHY_HALF, Trophy } from "../src/scene/trophy.ts";
 import { FRAMES, FRAME_WALL, PENNANTS, WAINSCOT, hang, landmarks, lowest, unhang } from "../src/scene/wall.ts";
 
 const note = (id: string, text: string): Note => ({ id, text, screen: "recepcion", near: "la puerta", point: [-30, 2, -56], at: [0.2, 0.3], window: [1440, 900], created: "2026-12-20T00:00:00.000Z" });
@@ -88,4 +89,52 @@ test("los cuadros movidos quedan dentro de la pared y los que no existen se igno
     assert.ok(lowest(frame) - frame.height / 2 - frame.rail > WAINSCOT, `${frame.label} no se mete atrás del zócalo`);
     assert.ok(frame.y >= lowest(frame), `${frame.label} de fábrica entra en la pared`);
   }
+});
+
+test("la recepción del teléfono sale de la de la computadora hasta que se la toca, y después va por su cuenta", () => {
+  const desktop = parseEdits({ light: { ambient: 0.31, lamps: 1.66 }, pennants: { boca: [3, 10] }, desk: { pad: [0.13, -5.9], page: 0.78 } });
+  const before = arrangement(desktop, true);
+  assert.deepEqual([before.light, before.pennants], [desktop.light, desktop.pennants]);
+  assert.deepEqual(before.desk, untouched().desk);
+  const edited = parseEdits({ ...desktop, ...rearranged(desktop, true, { desk: { ...before.desk, pad: [2, 1] } }) });
+  assert.deepEqual(arrangement(edited, true).desk.pad, [2, 1]);
+  assert.deepEqual(arrangement(edited, false), arrangement(desktop, false));
+  // Cambiar después la de la computadora no toca la del teléfono.
+  const later = parseEdits({ ...edited, ...rearranged(edited, false, { light: { ambient: 1, lamps: 1 } }) });
+  assert.deepEqual(arrangement(later, true), arrangement(edited, true));
+  assert.equal(later.light.ambient, 1);
+});
+
+test("el cuadro de la partida ganada cuelga arriba de todo lo que se puede colgar", () => {
+  const [, half] = TROPHY_HALF;
+  for (const { y, width } of PENNANTS) assert.ok(y + 1.5 < TROPHY.y - half, `banderín de ${width}`);
+  for (const frame of FRAMES) assert.ok(frame.y + frame.height / 2 + frame.rail < TROPHY.y - half, frame.label);
+});
+
+test("al colgarlo se endereza, se prende la lámpara y recién ahí se escribe", () => {
+  const trophy = new Trophy();
+  assert.equal(trophy.shown, false);
+  trophy.hang(false);
+  const tilted = trophy.tilt.value;
+  trophy.step(0.3);
+  assert.ok(trophy.shown && trophy.tilt.value === tilted && trophy.written === 0);
+  let last = 0;
+  for (let i = 0; i < 60 * 6; i++) {
+    trophy.step(1 / 60);
+    assert.ok(trophy.written >= last);
+    last = trophy.written;
+  }
+  assert.equal(last, 1);
+  assert.ok(Math.abs(trophy.tilt.value) < 2e-3 && trophy.lamp.value > 0.99);
+  assert.equal(trophy.step(1 / 60), false, "se queda quieto");
+  trophy.down();
+  for (let i = 0; i < 60 * 4; i++) trophy.step(1 / 60);
+  assert.equal(trophy.shown, false);
+});
+
+test("con menos movimiento, el cuadro aparece derecho y escrito", () => {
+  const trophy = new Trophy();
+  trophy.hang(true);
+  trophy.step(1 / 60);
+  assert.deepEqual([trophy.tilt.value, trophy.written], [0, 1]);
 });

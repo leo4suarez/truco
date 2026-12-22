@@ -4,7 +4,7 @@
 import { add, cross, normalize, scale, sub, type V3 } from "./math.ts";
 
 /** Lo que entiende `bar.wgsl`. */
-export const MATERIAL = { plaster: 0, wood: 1, cloth: 2, photo: 3, glass: 4, metal: 5, light: 6, street: 7, paint: 8, letters: 9 } as const;
+export const MATERIAL = { plaster: 0, wood: 1, cloth: 2, photo: 3, glass: 4, metal: 5, light: 6, street: 7, paint: 8, letters: 9, note: 10, spot: 11 } as const;
 export type Material = keyof typeof MATERIAL;
 
 /** posición, normal, uv, color, material, ancla */

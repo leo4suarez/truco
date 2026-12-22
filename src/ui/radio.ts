@@ -59,11 +59,14 @@ export class RadioPanel {
     this.onToggle();
   }
 
-  /** `right`: dónde empieza el cajón, si está abierto. */
-  place([x, y]: readonly [number, number], right: number): void {
+  /** Arriba de la radio o, si no entra, abajo. `foot` es hasta dónde llega ella y `right`, dónde empieza el cajón si está abierto. */
+  place([x, y]: readonly [number, number], foot: number, right: number): void {
     if (!this.open) return;
-    const { offsetWidth: w, offsetHeight: hgt } = this.el;
+    const { offsetWidth: w, offsetHeight: hgt, style } = this.el;
     const above = y - hgt - 14;
-    this.el.style.translate = `${Math.round(Math.max(16, Math.min(right - w - 16, x - w / 2)))}px ${Math.round(above > 16 ? above : y + 22)}px`;
+    const left = Math.max(16, Math.min(right - w - 16, x - w / 2));
+    style.translate = `${Math.round(left)}px ${Math.round(above > 16 ? above : foot + 10)}px`;
+    // Sale de la radio, esté donde esté.
+    style.transformOrigin = `${Math.round(x - left)}px ${above > 16 ? "100%" : "0"}`;
   }
 }

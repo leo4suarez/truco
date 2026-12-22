@@ -50,8 +50,10 @@ export interface TableActions {
   /** Se la mantuvo apretada, sin moverla, `hold` milisegundos. */
   edit(): void;
   readonly hold: number;
-  /** Pantalla grande: la partida y el menú se manejan tocando las cosas. */
+  /** La partida y el menú se manejan tocando las cosas: en pantallas grandes y en el teléfono parado. */
   readonly scenic: boolean;
+  /** Mantener apretada la caja abre el editor. */
+  readonly editable: boolean;
   readonly locked: boolean;
 }
 
@@ -414,7 +416,7 @@ export class TableInput {
     if (!this.enabled && cloth < 0 && box < 0 && !prop) return;
     this.stage.canvas.setPointerCapture(e.pointerId);
     this.#press = { id: e.pointerId, x: e.clientX, y: e.clientY, box, body, side, cloth, prop, since: performance.now(), spent: false };
-    if (box >= 0 && this.actions.scenic) this.#wait();
+    if (box >= 0 && this.actions.editable) this.#wait();
     const thing = thingOf({ box, prop });
     if (thing >= 0 && this.enabled && !this.actions.locked) this.#lifting = window.setTimeout(() => this.#lift(thing), LIFT);
     this.#startTurn();

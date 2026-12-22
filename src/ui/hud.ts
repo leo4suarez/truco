@@ -18,7 +18,7 @@ export class Hud {
   readonly el: HTMLElement;
   readonly undo: HTMLButtonElement;
   readonly redo: HTMLButtonElement;
-  /** En pantallas grandes estos tres son cosas de la mesa: el botón sólo aparece con el teclado. */
+  /** En pantallas grandes y en el teléfono parado son cosas de la mesa: el botón sólo aparece con el teclado. */
   readonly looks: HTMLButtonElement;
   readonly music: HTMLButtonElement;
   #sound: HTMLButtonElement;

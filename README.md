@@ -28,14 +28,17 @@ cuántos cuadros va el teléfono (`pulso`: `medio` es lo que tarda cada cuadro, 
 compilada trae además un service worker, que arma `vite/offline.ts` con la lista de lo que hay en
 `dist/`: abre sin conexión, pide la página a la red cuando la hay y deja lo demás guardado. Lo que
 guarda una app instalada en el iPhone (nombres, historial, estética) es aparte de lo de Safari.
+No lleva `apple-mobile-web-app-status-bar-style`: con la barra transparente, iOS deja la página 62
+puntos más corta y abajo queda una franja muerta (WebKit 313800 y 336512). Ese modo queda fijo al
+agregar el ícono, así que para cambiarlo hay que borrarlo y volver a agregarlo.
 
 ## Cómo se usa
 
 **Recepción.** Una libreta cerrada sobre la mesa del bar. Al tocarla se da vuelta la tapa y
 en la hoja se cargan los nombres de los dos equipos y si es a 15 o a 30. Si quedó una partida a
 medias, se ofrece seguirla. En una computadora se maneja todo desde la escena: la radio abre la
-música, la caja de fósforos la estética y *Partidas anteriores* el historial. En el teléfono hay
-botones arriba.
+música, la caja de fósforos la estética y *Partidas anteriores* el historial. En el teléfono la
+caja también abre la estética, y arriba quedan los botones de música e historial.
 
 **Historial.** Agrupado por usuario: cada nombre muestra lo ganado y lo perdido y, al
 desplegarlo, su versus contra cada rival con todas las partidas entre los dos. No
@@ -44,8 +47,13 @@ importan mayúsculas ni acentos, y en las parejas tampoco el orden (`Emi/Castel`
 
 **Anotar.** Un clic en la mitad de cada equipo suma un punto. También se arrastra un
 fósforo desde la caja. La sombra marca dónde cae el próximo. Con el tablero de a 15, al llegar
-a las buenas se queman las malas; en el último punto se queman las del ganador y se elige
-revancha o salir. El mazo termina la partida.
+a las buenas se queman las malas; en el último punto se queman las del ganador. El mazo termina
+la partida, la radio abre la música y tocar una caja abre la estética. En el teléfono es igual: el
+mazo va arriba, al medio, y la radio arriba a la derecha.
+
+**Ganar.** La cámara sube a la pared del bar, donde se endereza un cuadro con la hoja de la libreta:
+los nombres, y el resultado que se escribe con lapicera. Abajo quedan *Revancha*, *Salir* y deshacer
+el último punto, que se pueden tocar sin esperar.
 
 **Corregir.** *Deshacer* (`Z`) y rehacer (`Mayús+Z`) andan siempre, incluso después de
 una quema o de ganar. Arrastrar el último fósforo al otro lado le pasa el punto;
@@ -71,6 +79,12 @@ radio, la caja y la libreta, a los costados y en profundidad. La libreta se agra
 de las puntas de arriba. En la partida se arrastran los listones con los nombres. Un clic en
 cualquier otro lado deja un comentario pinchado ahí. *Restablecer* vuelve a fábrica las
 luces y los lugares, no los comentarios. Se sale con *Listo* o `Esc`.
+
+**Editar la recepción del teléfono.** Con `npm run dev`, abrir `http://127.0.0.1:5350/celular.html` en
+la computadora: muestra el anotador en una pantalla de teléfono, ya en el editor. Mueve lo mismo que
+el de la computadora y lo guarda aparte, en `phone` de `escena.json`. Mientras `phone` sea `null`, el
+teléfono usa las luces, los banderines y los cuadros de la computadora; desde el primer cambio va por
+su cuenta. En el teléfono de verdad no se edita.
 
 ## Dónde se guardan los datos
 
@@ -102,6 +116,8 @@ cumpla y crearla en `src/main.ts` en lugar de `LocalHistoryStore`.
 - `src/scene/props.ts` — la radio, la libreta y el mazo. `cover.ts` es el giro de la tapa, en
   cuentas puras; `cover-art.ts` la pinta y `curl.wgsl` la dobla. El formulario es HTML de verdad,
   apoyado sobre la hoja con la misma matriz que la dibuja.
+- `src/scene/trophy.ts` — el cuadro de la partida ganada: cuándo se endereza, se prende y se escribe, y
+  cómo se pinta la tinta. El papel lo dibuja `paper.wgsl`, el mismo de la libreta.
 - `src/scene/cloth.ts` — el mantel de los costados: dónde cae, cómo se arrastra y se gira.
 - `src/scene/device.ts` — `PHONE`. Todo recorte de calidad pasa por ahí, así la computadora
   dibuja siempre la escena completa. `src/app/pulse.ts` manda los cuadros por segundo.

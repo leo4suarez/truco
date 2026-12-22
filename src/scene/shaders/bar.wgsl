@@ -2,6 +2,7 @@
 import { hash21, vnoise, fbm, fibers } from "./noise.wgsl";
 import { Scene, ign, next_turn } from "./scene.wgsl";
 import { Bar, place } from "./bar-room.wgsl";
+import { holes, ruled } from "./paper.wgsl";
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<uniform> bar: Bar;
@@ -9,6 +10,7 @@ import { Bar, place } from "./bar-room.wgsl";
 @group(0) @binding(3) var shadow_cmp: sampler_comparison;
 @group(0) @binding(4) var sheet: texture_2d<f32>;
 @group(0) @binding(5) var smp: sampler;
+@group(0) @binding(6) var note: texture_2d<f32>;
 
 struct Out {
   @builtin(position) clip: vec4f,
@@ -27,7 +29,7 @@ struct Out {
   @location(4) material: f32,
   @location(5) anchor: f32,
 ) -> Out {
-  let world = place(position, anchor, bar.shift.x, bar.hung[clamp(i32(anchor) - 10, 0, 19)]);
+  let world = place(position, anchor, bar.shift.x, bar.hung[clamp(i32(anchor) - 10, 0, 21)]);
   return Out(scene.view_proj * vec4f(world, 1.0), world, normal, uv, tint, material);
 }
 
@@ -59,9 +61,37 @@ fn bar_room(r: vec3f, ambient: f32, bulbs: f32) -> vec3f {
   return (vec3f(0.05, 0.036, 0.022) + vec3f(0.95, 0.94, 0.86) * door) * ambient + vec3f(1.5, 0.95, 0.42) * lamps * bulbs;
 }
 
+const SHEET = vec2f(9.4, 12.4);
+
+/** Distancia a un rectángulo de puntas apenas redondeadas, en centímetros. Adentro es negativa. */
+fn sheet_edge(p: vec2f) -> f32 {
+  let q = abs(p - SHEET * 0.5) - SHEET * 0.5 + 0.12;
+  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - 0.12;
+}
+
+/** La hoja enmarcada sobre paño verde, con lo que se lleva escrito. `p` en centímetros desde la esquina de la hoja. */
+fn framed_note(p: vec2f, dx: vec2f, dy: vec2f, written: f32) -> vec3f {
+  let px = abs(dx) + abs(dy);
+  let felt = vec3f(0.012, 0.042, 0.020) * (0.75 + 0.5 * fibers(p * vec2f(9.0, 3.0), 3));
+  // La hoja está despegada del paño: le hace sombra para abajo.
+  let mat = felt * mix(0.35, 1.0, smoothstep(-0.1, 0.55, sheet_edge(p - vec2f(0.03, 0.14))));
+  var paper = ruled(vec3f(0.866, 0.788, 0.615), p, px);
+  let ink = textureSampleGrad(note, smp, p / SHEET, dx / SHEET, dy / SHEET);
+  let shown = smoothstep(ink.ba - 0.012, ink.ba + 0.002, vec2f(written));
+  // La lapicera no carga siempre igual.
+  let load = 0.90 + 0.10 * vnoise(p * 26.0);
+  paper = mix(paper, vec3f(0.003, 0.016, 0.300), clamp(ink.r * shown.x * load, 0.0, 1.0));
+  paper = mix(paper, vec3f(0.50, 0.024, 0.014), clamp(ink.g * shown.y * load, 0.0, 1.0));
+  let edge = max(px.x, px.y);
+  let on = (1.0 - smoothstep(-edge, edge, sheet_edge(p))) * (1.0 - holes(p));
+  return mix(mat, paper, on);
+}
+
 @fragment fn fs_main(in: Out) -> @location(0) vec4f {
   let depth = length(scene.eye.xyz - in.world);
   let art = textureSample(sheet, smp, in.uv);
+  let dx = dpdx(in.uv);
+  let dy = dpdy(in.uv);
   let m = i32(in.material + 0.5);
   let ink = pow(max(art.rgb, vec3f(0.0)), vec3f(2.2));
 
@@ -69,6 +99,7 @@ fn bar_room(r: vec3f, ambient: f32, bulbs: f32) -> vec3f {
   let ambient = bar.shift.y;
   let bulbs = bar.shift.z;
   if (m == 6) { return vec4f(in.tint * (0.1 * ambient + 2.8 * bulbs), depth); }
+  if (m == 11) { return vec4f(in.tint * (0.06 + 3.4 * bar.win.x), depth); }
   if (m == 7) { return vec4f(ink * vec3f(1.62, 1.58, 1.46) * ambient, depth); }
 
   var albedo = in.tint;
@@ -113,6 +144,9 @@ fn bar_room(r: vec3f, ambient: f32, bulbs: f32) -> vec3f {
   } else if (m == 5) {
     rough = 0.26;
     f0 = 0.0;
+  } else if (m == 10) {
+    albedo = framed_note(in.uv, dx, dy, bar.win.y);
+    rough = 0.82;
   } else if (m == 9) {
     if (art.a < 0.5) { discard; }
     return vec4f(ink * 1.15 * ambient, depth);
@@ -149,6 +183,15 @@ fn bar_room(r: vec3f, ambient: f32, bulbs: f32) -> vec3f {
     let glow = vec3f(1.0, 0.68, 0.34) * points[i].w / (6.0 + d2) * bulbs;
     out += albedo * glow * max((dot(n, l) + 0.15) / 1.15, 0.0);
     out += glow * spec(n, v, l, max(rough, 0.12)) * select(vec3f(1.0), albedo * 9.0, m == 5);
+  }
+  // La lámpara del cuadro de la partida ganada: va por su cuenta, para que se lea aunque el bar esté a oscuras.
+  if (bar.win.x > 0.004) {
+    let to = vec3f(bar.hung[21].x, bar.hung[21].y + 9.5, -51.5) - in.world;
+    let d2 = dot(to, to);
+    let l = to / sqrt(d2);
+    let glow = vec3f(1.0, 0.87, 0.67) * 175.0 / (40.0 + d2) * bar.win.x * mix(0.35, 1.0, lit);
+    out += albedo * glow * max((dot(n, l) + 0.1) / 1.1, 0.0);
+    out += glow * spec(n, v, l, max(rough, 0.2)) * select(vec3f(0.5), albedo * 6.0, m == 5);
   }
   out += warm * lit * pool * spec(n, v, key, max(rough, 0.12)) * select(0.22, 0.04, m == 2) * select(vec3f(1.0), albedo * 9.0, m == 5);
 

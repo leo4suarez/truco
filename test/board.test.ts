@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Board, type BoardEvents } from "../src/scene/board.ts";
-import { BIG_BOX, BOX, MATCH_LENGTH, createLayout, sized, type Form } from "../src/scene/layout.ts";
+import { BIG_BOX, BOX, MATCH_LENGTH, aloft, busy, createLayout, shade, sized, type Form } from "../src/scene/layout.ts";
 
 type View = 15 | 30;
 
@@ -167,4 +167,26 @@ for (const view of [15, 30] as const)
         assert.ok(Math.abs(box.x) + size.length / 2 <= area.x1);
       }
       assert.ok(names[1].x - names[0].x >= 2 * 7.5 * names[0].scale);
+    });
+
+for (const view of [15, 30] as const)
+  for (const mode of ["lados", "centro"] as const)
+    test(`en el teléfono, el mazo y la radio van arriba sin pisar nada (tablero de ${view}, cajas: ${mode})`, () => {
+      const plain = createLayout(view, mode, true);
+      const layout = createLayout(view, mode, true, undefined, true);
+      // Hacerles lugar no corre el tablero ni las cajas.
+      assert.deepEqual([layout.names, layout.slots, layout.boxes, layout.states], [plain.names, plain.slots, plain.boxes, plain.states]);
+      assert.ok(layout.area.x1 === plain.area.x1 && layout.area.z0 < plain.area.z0);
+      const tops = busy(layout).map((r) => r.z0);
+      // Con poco alto quedan pegados a los listones; con mucho, contra el borde de arriba.
+      for (const far of [layout.area.z0, layout.area.z0 - 14]) {
+        const { deck, radio } = aloft(layout, far, 17)!;
+        const [card, set] = [shade(deck.yaw, 6.1, 9.5), shade(radio.yaw, 9.6, 2.5)];
+        assert.equal(deck.x, 0);
+        assert.ok(deck.z + card.hz < Math.min(...tops) && radio.z + set.hz < Math.min(...tops));
+        assert.ok(deck.z - card.hz > far - 1.2, "el mazo entra en la pantalla");
+        assert.ok(radio.x - set.hx > card.hx, "la radio no toca el mazo");
+        assert.ok(radio.x + set.hx < 17, "la radio entra a lo ancho");
+      }
+      assert.equal(aloft(plain, -30, 17), null);
     });
