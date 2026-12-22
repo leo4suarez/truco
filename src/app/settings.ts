@@ -26,10 +26,10 @@ export const AT_HOME: Pulls = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
 export type Bare = Readonly<Record<ClothPlace, readonly number[]>>;
 const ALL_LAID: Bare = { partida: [], menu: [] };
 
-/** Cuánto se corrió y cuánto giró cada cosa de la partida desde su lugar: las tres cajas, la radio y el mazo, en ese orden. Cada disposición de la mesa lleva la suya: "lados-15", "centro-30"… */
+/** Cuánto se corrió y cuánto giró cada cosa de la partida desde su lugar: las tres cajas, la radio, el mazo y el cenicero, en ese orden. Cada disposición de la mesa lleva la suya: "lados-15", "centro-30"… */
 export type Move = readonly [x: number, z: number, turn: number];
 export type Moves = Readonly<Record<string, readonly Move[]>>;
-export const MOVABLE = 5;
+export const MOVABLE = 6;
 
 export interface Settings {
   table: TableId;
@@ -162,7 +162,7 @@ export class SettingsStore {
     this.set("table", table);
   }
 
-  /** Dónde quedó una caja, la radio o el mazo, contado desde su lugar de siempre. */
+  /** Dónde quedó una caja, la radio, el mazo o el cenicero, contado desde su lugar de siempre. */
   move(place: string, index: number, to: Move): void {
     const { moved } = this.#value;
     this.set("moved", { ...moved, [place]: Array.from({ length: MOVABLE }, (_, i) => (i === index ? to : moved[place]?.[i] ?? [0, 0, 0])) });

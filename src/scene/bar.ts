@@ -1,17 +1,20 @@
-// El bar porteño de la recepción, en geometría: una pared con banderines y cuadros, el estante de
-// botellas, la ochava con la puerta de vidrio a la calle, lámparas de opalina y sillas de Viena.
+// El bar porteño de la recepción, en geometría: una pared con banderines y cuadros, la vinoteca
+// (que está en `cellar.ts`), la ochava con la puerta de vidrio a la calle, lámparas de opalina y sillas de Viena.
 
 import boca from "../assets/bar/boca.webp?url";
 import camiseta from "../assets/bar/camiseta.webp?url";
 import cuadros from "../assets/bar/cuadros.webp?url";
 import diego from "../assets/bar/diego.webp?url";
 import independiente from "../assets/bar/independiente.webp?url";
+import racing from "../assets/bar/racing.webp?url";
 import river from "../assets/bar/river.webp?url";
+import sanlorenzo from "../assets/bar/sanlorenzo.webp?url";
 import { caps } from "./lettering.ts";
 import { seeded, type V3 } from "./math.ts";
 import { Mesher, rgb, type Rgb, type UvRect } from "./mesher.ts";
 import { PENNANT, paintPennant, type ClubId } from "./pennants.ts";
 import { picture } from "./picture.ts";
+import { LABEL, WINES, paintLabel, shelves, type WineId } from "./cellar.ts";
 import { PHONE } from "./device.ts";
 import { PAGE } from "./cover.ts";
 import { TROPHY, TROPHY_HALF } from "./trophy.ts";
@@ -32,6 +35,7 @@ const WHITE: Rgb = [1, 1, 1];
 
 const SHEET = { w: 4096, h: 1792 };
 const CLUB_ORDER: ClubId[] = ["boca", "river", "sanlorenzo", "racing", "independiente"];
+const BADGES: Record<ClubId, string> = { boca, river, sanlorenzo, racing, independiente };
 const cell = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
 const CELLS = {
   diego: cell(0, 720, 704, 992),
@@ -59,6 +63,9 @@ type Cell = keyof typeof CELLS;
 
 const uvOf = (c: { x: number; y: number; w: number; h: number }): UvRect => [(c.x + 1) / SHEET.w, (c.y + 1) / SHEET.h, (c.x + c.w - 1) / SHEET.w, (c.y + c.h - 1) / SHEET.h];
 const uv = (name: Cell) => uvOf(CELLS[name]);
+/** Las etiquetas de la vinoteca, de a dos por fila. */
+const cellLabel = (id: WineId) => cell(2624 + (WINES.indexOf(id) % 2) * (LABEL.w + 8), 720 + Math.floor(WINES.indexOf(id) / 2) * (LABEL.h + 8), LABEL.w, LABEL.h);
+const uvLabel = (id: WineId) => uvOf(cellLabel(id));
 const uvClub = (id: ClubId) => uvOf(cell(CLUB_ORDER.indexOf(id) * PENNANT.w, 0, PENNANT.w, PENNANT.h));
 
 /** La vereda de enfrente, quemada de luz y sin foco. */
@@ -107,9 +114,9 @@ export async function paintSheet(): Promise<HTMLCanvasElement> {
     draw(ctx, c.w, c.h);
     ctx.restore();
   };
-  const [photo, wall, shirt, ...badges] = await Promise.all([diego, cuadros, camiseta, boca, river, independiente].map(picture));
-  const badge: Partial<Record<ClubId, ImageBitmap>> = { boca: badges[0], river: badges[1], independiente: badges[2] };
-  CLUB_ORDER.forEach((id, i) => paint(cell(i * PENNANT.w, 0, PENNANT.w, PENNANT.h), (c) => paintPennant(c, id, badge[id])));
+  const [photo, wall, shirt, ...badges] = await Promise.all([diego, cuadros, camiseta, ...CLUB_ORDER.map((id) => BADGES[id])].map(picture));
+  CLUB_ORDER.forEach((id, i) => paint(cell(i * PENNANT.w, 0, PENNANT.w, PENNANT.h), (c) => paintPennant(c, id, badges[i])));
+  for (const id of WINES) paint(cellLabel(id), (c) => paintLabel(c, id));
   paint(CELLS.street, paintStreet);
   paint(CELLS.salida, (c, w, h) => {
     c.fillStyle = "#1f6a4a";
@@ -225,41 +232,6 @@ function pennant(m: Mesher, id: ClubId, x: number, y: number, w: number, seed: n
     m.lathe([x + s * reach, y - 1.05, z + 0.06], [[0.02, 0], [0.2, 0.06], [0.15, 0.55], [0.09, 0.62], [0.12, 0.74], [0.03, 0.9]], "paint", rgb("#dcab38"), 10);
   }
   m.sphere([x, y + 1.42, BACK + 0.3], 0.13, "metal", rgb("#5a5a58"), 10);
-}
-
-const BOTTLES: Record<string, [number, number][]> = {
-  wine: [[0.02, 0], [0.46, 0], [0.5, 0.08], [0.5, 2.5], [0.44, 2.85], [0.2, 3.3], [0.17, 3.6], [0.17, 4.2], [0.21, 4.24], [0.21, 4.4], [0.02, 4.42]],
-  bitter: [[0.02, 0], [0.54, 0], [0.58, 0.08], [0.58, 2.1], [0.5, 2.5], [0.26, 2.95], [0.2, 3.2], [0.2, 3.9], [0.25, 3.94], [0.25, 4.2], [0.02, 4.22]],
-  gin: [[0.02, 0], [0.5, 0], [0.55, 0.1], [0.62, 2.7], [0.56, 3], [0.24, 3.25], [0.2, 3.4], [0.2, 3.75], [0.27, 3.78], [0.27, 4], [0.02, 4.02]],
-  siphon: [[0.02, 0], [0.6, 0], [0.64, 0.1], [0.64, 1.9], [0.56, 2.4], [0.3, 2.8], [0.26, 2.95]],
-};
-
-function shelves(m: Mesher): void {
-  const random = seeded(909);
-  const glass = ["#1d3318", "#35160b", "#55300d", "#12363a", "#6b430d", "#241009", "#28471f"].map(rgb);
-  const labels = ["#e7dcc0", "#b9281f", "#d9a02c", "#efe8d4", "#1f4a7a"].map(rgb);
-  for (const y of [2.1, -4.3]) {
-    m.box([-12.6, y - 0.5, BACK], [12.6, y, BACK + 2.9], "wood", WOOD.mid, 0.1);
-    m.box([-12.6, y - 0.95, BACK], [12.6, y - 0.5, BACK + 0.4], "wood", WOOD.dark, 0.06);
-    for (const x of [-10, 0, 10]) m.box([x - 0.2, y - 1.9, BACK], [x + 0.2, y - 0.5, BACK + 1.9], "wood", WOOD.dark, 0.08);
-    for (let x = -11.7; x < 11.9; x += 1.42 + random() * 0.32) {
-      const kind = random() < 0.16 ? "siphon" : ["wine", "bitter", "gin"][Math.floor(random() * 3)];
-      const at: V3 = [x, y, BACK + 1.3 + random() * 0.6];
-      const profile = BOTTLES[kind];
-      const wide = profile[3][0];
-      if (kind === "siphon") {
-        m.lathe(at, profile, "glass", rgb("#2f7f9c"), 20);
-        m.lathe([at[0], at[1] + 2.9, at[2]], [[0.3, 0], [0.32, 0.5], [0.2, 0.7], [0.18, 1.15], [0.02, 1.2]], "metal", rgb("#b9bcb8"), 16);
-        m.box([at[0] - 0.85, at[1] + 3.35, at[2] - 0.09], [at[0], at[1] + 3.52, at[2] + 0.09], "metal", rgb("#b9bcb8"), 0.03);
-        continue;
-      }
-      m.lathe(at, profile, "glass", glass[Math.floor(random() * glass.length)], 20);
-      const label = labels[Math.floor(random() * labels.length)];
-      m.lathe(at, [[wide + 0.015, 0.55], [wide + 0.02, 0.56], [wide + 0.02, 1.75], [wide + 0.015, 1.76]], "paint", label, 20);
-      const top = profile[profile.length - 1][1];
-      m.lathe([at[0], at[1] + top - 0.5, at[2]], [[0.26, 0], [0.27, 0.02], [0.27, 0.5], [0.02, 0.54]], "metal", random() < 0.5 ? rgb("#8f2018") : BRASS, 12);
-    }
-  }
 }
 
 /** La ochava: puerta de dos hojas con banderola, girada 45° hacia el salón. `u` corre desde la esquina. */
@@ -392,7 +364,7 @@ export function buildBar(): ReturnType<Mesher["build"]> {
   m.anchor = 0;
   m.quad([[CORNER - 14, -14, BACK], [80, -14, BACK], [80, 60, BACK], [CORNER - 14, 60, BACK]], "plaster", WHITE);
   wainscot(m);
-  shelves(m);
+  shelves(m, WOOD, uvLabel);
 
   PENNANTS.forEach(({ id, width }, i) => {
     m.anchor = HUNG + i;

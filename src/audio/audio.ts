@@ -7,6 +7,9 @@ import { RATE } from "./synth.ts";
 
 type Stereo = [Float32Array, Float32Array];
 
+/** Con qué suena cada una de `Stage.things` que no es una caja. */
+const THING: Record<number, string> = { 3: "radio", 4: "deck", 5: "ashtray" };
+
 export class TableAudio {
   #ctx = new AudioContext({ latencyHint: "interactive" });
   #master = this.#ctx.createGain();
@@ -65,15 +68,15 @@ export class TableAudio {
     this.#mixMusic(lobby ? 0.7 : 0.45);
   }
 
-  /** Una caja, la radio o el mazo se apoya en otro lado. `thing` es su lugar en `Stage.things`. */
+  /** Una caja, la radio, el mazo o el cenicero se apoya en otro lado. `thing` es su lugar en `Stage.things`. */
   rest(thing: number, x: number): void {
-    this.#play(thing === 3 ? "radio" : thing === 4 ? "deck" : "box", 0.85, x);
+    this.#play(THING[thing] ?? "box", 0.85, x);
   }
 
   /** Se la levanta: en la caja se mueven los fósforos; lo demás apenas se despega de la mesa. */
   lift(thing: number, x: number): void {
     if (thing < 3) this.take(x);
-    else this.#play(thing === 3 ? "radio" : "deck", 0.22, x);
+    else this.#play(THING[thing], 0.22, x);
   }
 
   /** La tela que se arrastra. */
@@ -111,6 +114,11 @@ export class TableAudio {
 
   back(x: number): void {
     this.#play("back", 0.8, x);
+  }
+
+  /** Un fósforo que cae en el cenicero. */
+  clink(force: number, x: number): void {
+    this.#play("clink", 0.2 + force * 0.6, x);
   }
 
   strike(): void {
@@ -166,7 +174,7 @@ export class TableAudio {
     const many = (list: Float32Array[]) => list.map((s) => this.#buffer(s));
     this.#bank = {
       madera: many(bank.hit.madera), bombo: many(bank.hit.bombo), suave: many(bank.hit.suave),
-      skin: many(bank.skin), take: many(bank.take), back: many(bank.back), box: many(bank.box), radio: many(bank.radio), deck: many(bank.deck), cloth: many(bank.cloth), page: many(bank.page), knob: many(bank.knob), strike: many([bank.strike]),
+      skin: many(bank.skin), take: many(bank.take), back: many(bank.back), box: many(bank.box), radio: many(bank.radio), deck: many(bank.deck), clink: many(bank.clink), ashtray: many(bank.ashtray), cloth: many(bank.cloth), page: many(bank.page), knob: many(bank.knob), strike: many([bank.strike]),
     };
     this.#loop(this.#buffer(bank.crackle), this.#fire);
   }

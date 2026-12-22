@@ -16,6 +16,9 @@ export interface EffectBank {
   /** La radio y el mazo, cuando se apoyan. */
   radio: Float32Array[];
   deck: Float32Array[];
+  /** Un fósforo que cae en el cenicero, y el cenicero cuando se apoya. */
+  clink: Float32Array[];
+  ashtray: Float32Array[];
   /** Mantel arrastrado sobre la madera. */
   cloth: Float32Array[];
   /** Tapa de la libreta que da la vuelta. */
@@ -142,6 +145,33 @@ const deckDown = (rand: () => number, seed: number) => {
   return tape(air(blend(span, [ring(base, plank(rand).filter(([f]) => f < 1100)), 1], [ring(base, paper), 0.5], [ring(cards, paper), 0.5], [puff, 1.2, 0.012]), 0.08, seed), 0.55, 1.6, 5000);
 };
 
+/** Vidrio prensado, grueso: pocos modos, altos y separados. Apoyado en la mesa se apaga enseguida: no es una copa. */
+const glass = (rand: () => number, base: number, q: number): Mode[] =>
+  [1, 1.62, 2.31, 3.08, 4.2].map((ratio, i) => [base * ratio * (0.97 + 0.06 * rand()), (0.5 + 0.5 * rand()) / (1 + 0.55 * i), q * (0.8 + 0.4 * rand())]);
+
+/** Palito contra vidrio: un toque seco y claro, y la otra punta que cae después. */
+const onGlass = (rand: () => number, seed: number) => {
+  const span = 0.34;
+  const force = seconds(span);
+  let [t, f] = [0.001, 1];
+  for (let i = 0; i < 4; i++) {
+    touch(force, t, 0.2 + 0.1 * rand(), f, 0.6, rand);
+    t += (0.03 + 0.022 * rand()) * 0.62 ** i;
+    f *= 0.4 + 0.25 * rand();
+  }
+  return tape(air(blend(span, [ring(force, glass(rand, 1720, 34)), 1], [ring(force, stick(rand, 2100)), 1.1], [ring(force, plank(rand).filter(([f]) => f < 900)), 0.25]), 0.08, seed), 0.42, 1.5, 7200);
+};
+
+/** El cenicero se apoya: pesa, así que manda la tabla, con un tono de vidrio apagado. */
+const glassDown = (rand: () => number, seed: number) => {
+  const span = 0.42;
+  const base = seconds(span);
+  touch(base, 0.001, 0.7, 0.5, 0.4, rand);
+  touch(base, 0.021 + 0.008 * rand(), 1, 1, 0.4, rand);
+  touch(base, 0.041 + 0.006 * rand(), 0.6, 0.22, 0.5, rand);
+  return tape(air(blend(span, [ring(base, plank(rand).filter(([f]) => f < 1500)), 1], [ring(base, glass(rand, 1180, 22)), 0.55]), 0.09, seed), 0.6, 1.6, 6000);
+};
+
 /** Tela que se arrastra sobre la tabla. */
 const drag = (rand: () => number, seed: number) => {
   const span = 0.42;
@@ -237,6 +267,8 @@ export function renderEffects(): EffectBank {
     box: several(4, setDown),
     radio: several(3, radioDown),
     deck: several(3, deckDown),
+    clink: several(5, onGlass),
+    ashtray: several(3, glassDown),
     cloth: several(3, drag),
     page: several(2, flip),
     knob: several(3, click),

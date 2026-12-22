@@ -3,6 +3,7 @@
 
 import type { BoardView, Side } from "../app/rules.ts";
 import type { BoxMode } from "../app/settings.ts";
+import { ASHTRAY } from "./ashtray.ts";
 import { seeded } from "./math.ts";
 
 export const MATCH_LENGTH = 4.4;
@@ -66,6 +67,8 @@ export interface Layout {
   /** La radio de canto a la izquierda y el mazo a la derecha. En el teléfono parado van arriba, por encima de los listones. */
   radio: Spot | null;
   deck: Spot | null;
+  /** El cenicero, donde caen los fósforos que se deshacen: al pie de la línea del medio, o a un costado si ahí va la caja grande. */
+  ashtray: Spot;
   /** Líneas de tiza: la del medio y, de a 30, la que separa malas de buenas en cada lado. */
   lines: [number, number, number, number][];
 }
@@ -163,7 +166,7 @@ export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, 
   // En el teléfono las paradas necesitan, además, lugar para abrirse hacia arriba.
   const taller = narrow ? Math.max(0, ...used.map((i) => (forms[i].tall ? sizes[i].length * (1 + TRAY) - base.width - 1.2 : 0))) : 0;
   const boxZ = narrow ? bottom + 2 + deep + taller : center ? last + (big ? 1.6 : 2.1) : last - (big ? 1.6 : 0.8);
-  const half = narrow || center ? Math.max(column + 7.4 * scale, props && !narrow ? column + HALF_SIDE + 8.8 : 0) : boxX + 3;
+  const half = narrow || center ? Math.max(column + 7.4 * scale, narrow ? 0 : column + HALF_SIDE + 8.8) : boxX + 3;
   const over = top - 0.6 - 4.75;
   const aside = big ? 1 : -3.1;
   const divide = big ? (rows[2] + rows[3]) / 2 : 0;
@@ -171,12 +174,17 @@ export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, 
   const stack = (x: number, seed: number) => rows.flatMap((z, i) => square(x, z, seed + i));
   const strip = (x: number): Rect => ({ x0: x - 5 * scale, x1: x + 5 * scale, z0: state - 0.85 * scale, z1: state + 0.85 * scale });
   const away = half + 90;
+  const ashtray: Spot = {
+    x: !center ? 0 : narrow ? 9.4 : half - 3.9, y: 0, yaw: 0.3,
+    z: narrow ? boxZ - (center ? 0.3 : 0.6) : center ? boxZ - 0.4 : bottom - ASHTRAY.radius - 0.2,
+  };
+  const foot = ashtray.z - ASHTRAY.radius - 0.8;
   const place = (pose: BoxPose, i: number) => (forms[i].tall ? upright(pose, sizes[i], base.width) : pose);
   return {
     view,
     boxMode,
     forms,
-    area: { x0: -half, z0: narrow && props ? top - ROOF : top, x1: half, z1: center || narrow ? boxZ + deep + 0.5 : bottom },
+    area: { x0: -half, z0: narrow && props ? top - ROOF : top, x1: half, z1: center || narrow ? Math.max(boxZ + deep + 0.5, ashtray.z + ASHTRAY.radius + 0.3) : bottom },
     names: [{ x: -column, z: ribbon, scale }, { x: column, z: ribbon, scale }],
     states: [strip(-column), strip(column)],
     slots: [stack(-column, 1), stack(column, 11)],
@@ -189,8 +197,9 @@ export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, 
         ],
     radio: !props ? null : narrow ? { x: 8.6, y: 0, z: over + 0.2, yaw: -0.09 } : { x: 1.7 - half, y: 0, z: aside, yaw: Math.PI / 2 - 0.05 },
     deck: !props ? null : narrow ? { x: 0, y: 0, z: over, yaw: -0.04 } : { x: half - 3.7, y: 0, z: aside, yaw: -0.07 },
+    ashtray,
     lines: [
-      [0, top + 1, 0, center && !narrow ? boxZ - (forms[0].tall ? sizes[0].length * (1 + TRAY) - deep + 1.2 : 4) : bottom - 0.6],
+      [0, top + 1, 0, center && !narrow ? boxZ - (forms[0].tall ? sizes[0].length * (1 + TRAY) - deep + 1.2 : 4) : center ? bottom - 0.6 : Math.min(bottom - 0.6, foot)],
       [-column - reach, divide, -column + reach, divide],
       [column - reach, divide, column + reach, divide],
     ],

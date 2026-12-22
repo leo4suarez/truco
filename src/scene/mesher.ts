@@ -4,7 +4,7 @@
 import { add, cross, normalize, scale, sub, type V3 } from "./math.ts";
 
 /** Lo que entiende `bar.wgsl`. */
-export const MATERIAL = { plaster: 0, wood: 1, cloth: 2, photo: 3, glass: 4, metal: 5, light: 6, street: 7, paint: 8, letters: 9, note: 10, spot: 11 } as const;
+export const MATERIAL = { plaster: 0, wood: 1, cloth: 2, photo: 3, glass: 4, metal: 5, light: 6, street: 7, paint: 8, letters: 9, note: 10, spot: 11, label: 12 } as const;
 export type Material = keyof typeof MATERIAL;
 
 /** posición, normal, uv, color, material, ancla */
@@ -174,6 +174,20 @@ export class Mesher<K extends string = Material> {
         this.triangle(rows[i][k], rows[i + 1][k], rows[i + 1][k + 1]);
         this.triangle(rows[i][k], rows[i + 1][k + 1], rows[i][k + 1]);
       }
+  }
+
+  /** Papel pegado a una botella: un tramo de cilindro que mira al frente. `heights` y `angles`, de dónde a dónde. */
+  wrap(at: V3, r: number, heights: readonly [number, number], angles: readonly [number, number], material: K, uv: UvRect, sides = 14): void {
+    const columns = Array.from({ length: sides + 1 }, (_, k) => {
+      const t = k / sides;
+      const a = angles[0] + (angles[1] - angles[0]) * t;
+      const n: V3 = [Math.sin(a), 0, Math.cos(a)];
+      return heights.map((y, i) => this.vertex([at[0] + n[0] * r, at[1] + y, at[2] + n[2] * r], n, [uv[0] + (uv[2] - uv[0]) * t, uv[i ? 1 : 3]], [1, 1, 1], material));
+    });
+    for (let k = 0; k < sides; k++) {
+      this.triangle(columns[k][0], columns[k + 1][0], columns[k + 1][1]);
+      this.triangle(columns[k][0], columns[k + 1][1], columns[k][1]);
+    }
   }
 
   sphere(at: V3, r: number, material: K, tint: Rgb, sides = 24): void {

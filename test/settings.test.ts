@@ -77,7 +77,7 @@ test("lo movido y girado en la partida se recuerda; la del menú se mueve en la 
   const none = [0, 0, 0];
   assert.deepEqual(store.value.moved, { "lados-15": [[4, 1, 0], none, none, [3, 0, 1.5]] });
   store.move("lados-15", 4, [-2, 5, 0.3]);
-  assert.deepEqual(new SettingsStore().value.moved["lados-15"], [[4, 1, 0], none, none, [3, 0, 1.5], [-2, 5, 0.3]]);
+  assert.deepEqual(new SettingsStore().value.moved["lados-15"], [[4, 1, 0], none, none, [3, 0, 1.5], [-2, 5, 0.3], none]);
   assert.ok(store.untidy);
   store.tidy();
   assert.ok(!store.untidy);

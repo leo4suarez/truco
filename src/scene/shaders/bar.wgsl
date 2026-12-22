@@ -138,6 +138,10 @@ fn framed_note(p: vec2f, dx: vec2f, dy: vec2f, written: f32) -> vec3f {
     albedo = ink * 0.94;
     rough = 0.16;
     f0 = 0.045;
+  } else if (m == 12) {
+    if (art.a < 0.5) { discard; }
+    albedo = ink * 0.92;
+    rough = 0.6;
   } else if (m == 4) {
     rough = 0.09;
     f0 = 0.06;

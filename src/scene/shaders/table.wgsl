@@ -1,6 +1,6 @@
 import { hash21, vnoise, fibers } from "./noise.wgsl";
 import { pores_at } from "./wood.wgsl";
-import { Scene, Surface, sun_shadow, shade } from "./scene.wgsl";
+import { Scene, Surface, sun_shadow, shade, room } from "./scene.wgsl";
 
 struct Table {
   size: vec4f,            // medio ancho, medio fondo, cambio de mesa, 1 si el cambio es sin deslizar
@@ -14,6 +14,8 @@ struct Table {
   hems: array<vec4f, 3>,  // borde de cada tela: hacia adentro (x, z), distancia y semilla
   slides: vec4f,          // cuánto se corrió cada tela a lo largo de su borde
   ruffles: vec4f,         // cuánto se arruga cada una mientras la arrastran
+  glass: vec4f,           // el cenicero: dónde está (x, z), cuánto se levantó y cuánto giró
+  glass_look: vec4f,      // si está, y su resalte
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -82,25 +84,66 @@ fn inside(p: vec2f, hem: vec4f, slide: f32) -> vec2f {
   return vec2f(along, dot(p, hem.xy) - hem.z + wave);
 }
 
+const RIM = 3.3;
+const FOOT = 2.95;
+const TALL = 1.5;
+
+/** Lo que el cenicero le hace a la luz que llega a la mesa: x, cuánto sol pasa; y, cuánto tapa de cerca. */
+fn through_glass(p: vec2f) -> vec2f {
+  if (board.glass_look.x < 0.5) { return vec2f(1.0); }
+  let off = p - board.glass.xy;
+  if (dot(off, off) > 60.0) { return vec2f(1.0); }
+  let lift = board.glass.z;
+  // La sombra va del pie al borde, corrida para el lado contrario a la ventana.
+  let away = -scene.light.xz / scene.light.y;
+  let rise = away * lift;
+  let span = away * TALL;
+  let t = clamp(dot(off - rise, span) / dot(span, span), 0.0, 1.0);
+  let d = length(off - rise - span * t) - mix(FOOT, RIM, t);
+  let soft = 0.10 + 0.22 * t + 0.16 * lift;
+  let body = 1.0 - smoothstep(-soft, soft, d);
+  // El vidrio no tapa: corre la luz. La saca de abajo de las paredes y la junta en una media luna del otro lado.
+  let q = off - rise - span * 0.86;
+  let r = length(q) / RIM;
+  let turn = atan2(q.y, q.x);
+  let wall = smoothstep(0.55, 0.80, r);
+  let toward = dot(q, normalize(away)) / max(length(q), 0.001);
+  let ripple = 0.72 + 0.28 * sin(turn * 24.0) * sin(turn * 7.0 + 1.0);
+  let bright = exp(-pow((r - 0.86) / 0.055, 2.0)) * smoothstep(0.25, 0.95, toward) * 2.3
+    + exp(-pow((r - 0.60) / 0.10, 2.0)) * smoothstep(0.55, 1.0, toward) * 0.55;
+  let near = exp(-max(length(off) - FOOT, 0.0) * 2.6) * exp(-lift * 1.6);
+  return vec2f(1.0 - body * mix(0.20, 0.66, wall) + body * bright * ripple * exp(-lift * 0.5), 1.0 - 0.42 * near);
+}
+
 @fragment fn fs_main(in: Out) -> @location(0) vec4f {
   let p = in.world.xz;
-  let h = board.size.xy;
   // En los cantos se repite la veta del borde.
   let on_top = in.n.y > 0.5;
   var plane = p;
   if (!on_top) { plane = vec2f(p.x + in.world.y * 0.2, p.y + in.world.y * 0.9); }
   let uv = plane / (BAKED * 2.0) + 0.5;
+  let color = textureSample(color_a, grain_smp, uv);
+  let relief = textureSample(relief_a, grain_smp, uv);
+  return vec4f(surface(in.world, in.n, plane, in.clip.xy, color, relief, dpdx(p), dpdy(p)), length(scene.eye.xyz - in.world));
+}
+
+/** La mesa en un punto, con todo lo que tiene pintado, tendido o apoyado encima. */
+fn surface(world: vec3f, up: vec3f, plane: vec2f, pixel: vec2f, first: vec4f, first_relief: vec4f, gx: vec2f, gy: vec2f) -> vec3f {
+  let p = world.xz;
+  let h = board.size.xy;
+  let on_top = up.y > 0.5;
+  let uv = plane / (BAKED * 2.0) + 0.5;
   let k = board.size.z;
 
-  var color = textureSample(color_a, grain_smp, uv);
-  var relief = textureSample(relief_a, grain_smp, uv);
+  var color = first;
+  var relief = first_relief;
   var swap = 0.0;
   var color2 = color;
   var relief2 = relief;
   // La otra mesa sólo hace falta mientras se cambia.
   if (k > 0.0) {
-    color2 = textureSample(color_b, grain_smp, uv);
-    relief2 = textureSample(relief_b, grain_smp, uv);
+    color2 = textureSampleGrad(color_b, grain_smp, uv, gx / (BAKED * 2.0), gy / (BAKED * 2.0));
+    relief2 = textureSampleGrad(relief_b, grain_smp, uv, gx / (BAKED * 2.0), gy / (BAKED * 2.0));
     let dissolve = smoothstep(k * 1.4 - 0.4, k * 1.4, relief2.z * 0.35 + vnoise(p * 0.45) * 0.65);
     swap = select(1.0 - dissolve, k, k >= 1.0);
   }
@@ -124,8 +167,6 @@ fn inside(p: vec2f, hem: vec4f, slide: f32) -> vec2f {
   var q = vec2f(0.0);
   var hem = board.hems[0];
   var ruffle = 0.0;
-  let gx = dpdx(p);
-  let gy = dpdy(p);
   if (board.kinds.z > 0.5) {
     let toward = scene.light.xz / scene.light.y * 0.34;
     for (var i = 0; i < 3; i++) {
@@ -151,7 +192,7 @@ fn inside(p: vec2f, hem: vec4f, slide: f32) -> vec2f {
   var albedo = pow(color.rgb, vec3f(2.2));
   var rough = color.a;
   // Fibra fina calculada en el momento: la madera no se ve borrosa de cerca.
-  let dist = length(scene.eye.xyz - in.world);
+  let dist = length(scene.eye.xyz - world);
   let close = (1.0 - smoothstep(30.0, 75.0, dist)) * woody;
   var micro = 0.0;
   var dash = 0.0;
@@ -163,7 +204,7 @@ fn inside(p: vec2f, hem: vec4f, slide: f32) -> vec2f {
   albedo *= 1.0 + close * (0.26 * micro - 0.26 * dash);
   rough = clamp(rough + close * (0.12 * micro + 0.2 * dash), 0.2, 0.97);
 
-  var n = in.n;
+  var n = up;
   if (on_top) {
     let t = (relief.xy * 2.0 - 1.0) + vec2f(0.0, micro * 0.05 * close);
     n = normalize(vec3f(t.x, 1.0, t.y));
@@ -183,7 +224,7 @@ fn inside(p: vec2f, hem: vec4f, slide: f32) -> vec2f {
     albedo = mix(albedo * (1.0 - 0.6 * exp(-max(edge - 1.74, 0.0) * 4.0)), mix(vec3f(0.030, 0.0105, 0.005), vec3f(0.150, 0.058, 0.024), grain), frame);
     rough = mix(rough, 0.34, frame);
     let bevel = smoothstep(1.45, 1.7, edge);
-    n = normalize(mix(n, normalize(in.n - vec3f(sign(p.x) * step(h.x - abs(p.x), h.y - abs(p.y)), 0.0, sign(p.y) * step(h.y - abs(p.y), h.x - abs(p.x))) * bevel * 0.7), frame));
+    n = normalize(mix(n, normalize(up - vec3f(sign(p.x) * step(h.x - abs(p.x), h.y - abs(p.y)), 0.0, sign(p.y) * step(h.y - abs(p.y), h.x - abs(p.x))) * bevel * 0.7), frame));
   }
 
   if (draped > 0.0) {
@@ -269,15 +310,112 @@ fn inside(p: vec2f, hem: vec4f, slide: f32) -> vec2f {
   if (on_top && all(contact_uv > vec2f(0.0)) && all(contact_uv < vec2f(1.0))) {
     occlusion = 1.0 - 0.86 * textureSampleLevel(contact_map, smp, contact_uv, 0.0).r;
   }
-  occlusion *= shaded * (1.0 - 0.5 * laid);
-  let shadow = sun_shadow(scene, shadow_map, shadow_cmp, in.world, in.n, in.clip.xy);
+  let glass = through_glass(p);
+  occlusion *= shaded * (1.0 - 0.5 * laid) * glass.y;
+  let shadow = sun_shadow(scene, shadow_map, shadow_cmp, world, up, pixel) * glass.x;
   let woolly = max(select(0.0, 1.0, kind > 1.5) * (1.0 - frame), draped);
   let f = Surface(albedo, rough, n, 0.04 * (1.0 - chalk) * (1.0 - 0.8 * woolly), occlusion);
-  var lit = shade(scene, f, in.world, shadow * mix(1.0, occlusion, 0.55));
+  var lit = shade(scene, f, world, shadow * mix(1.0, occlusion, 0.55));
   // El pelo del paño y la pelusa de la tela brillan apenas cuando se los mira de costado.
-  lit += lit * woolly * 0.9 * pow(1.0 - max(dot(normalize(scene.eye.xyz - in.world), n), 0.0), 3.0);
+  lit += lit * woolly * 0.9 * pow(1.0 - max(dot(normalize(scene.eye.xyz - world), n), 0.0), 3.0);
   lit *= 1.0 - 0.74 * ghost;
   let side = select(board.hover.y, board.hover.x, p.x < 0.0);
   lit *= 1.0 + side * 0.16 * smoothstep(0.0, 1.2, abs(p.x));
-  return vec4f(lit, dist);
+  return lit;
+}
+
+struct Glass {
+  @builtin(position) clip: vec4f,
+  @location(0) world: vec3f,
+  @location(1) n: vec3f,
+  @location(2) local: vec3f,
+}
+
+fn spin(v: vec3f, angle: f32) -> vec3f {
+  let c = cos(angle);
+  let s = sin(angle);
+  return vec3f(c * v.x + s * v.z, v.y, c * v.z - s * v.x);
+}
+
+@vertex fn vs_glass(@location(0) position: vec3f, @location(1) normal: vec3f) -> Glass {
+  var out: Glass;
+  out.world = spin(position, board.glass.w) + vec3f(board.glass.x, board.glass.z, board.glass.y);
+  out.n = spin(normal, board.glass.w);
+  out.local = position;
+  out.clip = scene.view_proj * vec4f(out.world, 1.0);
+  return out;
+}
+
+/** Vidrio prensado: se ve la mesa de abajo, corrida por cada cara, y encima lo que refleja del salón. */
+@fragment fn fs_glass(in: Glass) -> @location(0) vec4f {
+  let center = vec3f(board.glass.x, board.glass.z, board.glass.y);
+  let radius = length(in.local.xz);
+  let turn = atan2(in.local.z, in.local.x);
+  let fine = max(length(dpdx(in.local)), length(dpdy(in.local)));
+  let round = spin(vec3f(-sin(turn), 0.0, cos(turn)), board.glass.w);
+  var n = normalize(in.n);
+  // La pared de afuera viene estriada del molde, y nada queda perfectamente liso.
+  let outside = smoothstep(3.18, 3.30, radius + max(1.2 - in.local.y, 0.0) * 0.12) * smoothstep(0.35, 0.0, n.y);
+  n = normalize(n + round * sin(turn * 36.0) * 0.30 * outside * (1.0 - smoothstep(0.08, 0.25, fine)));
+  n = normalize(n + (vec3f(vnoise(in.local.xz * 1.9), 0.5, vnoise(in.local.zx * 1.9 + 9.0)) - 0.5) * 0.05);
+
+  let toward = normalize(in.world - scene.eye.xyz);
+  let facing = max(dot(n, -toward), 0.0);
+  let ray = refract(toward, n, 1.0 / 1.5);
+  let high = max(in.world.y, 0.02);
+  let reach = min(high / max(-ray.y, 0.2), 4.0);
+  var p = in.world.xz + ray.xz * reach;
+
+  // Por adentro del borde se ven las estrías de la pared de afuera, menos en las muescas, que son lisas.
+  let wall = smoothstep(2.42, 2.62, radius) * (1.0 - smoothstep(3.16, 3.26, radius));
+  let notch = smoothstep(0.05, 0.30, 1.46 - in.local.y) * smoothstep(2.60, 2.72, radius) * (1.0 - smoothstep(3.10, 3.2, radius));
+  let flutes = wall * (1.0 - notch) * (1.0 - smoothstep(0.10, 0.30, fine));
+  let rib = sin(turn * 48.0);
+  p += round.xz * rib * 0.34 * flutes;
+
+  // Abajo tiene la estrella tallada: cada gajo corre la madera para un lado.
+  let q = spin(vec3f(p.x - center.x, 0.0, p.y - center.z), -board.glass.w);
+  let deep = length(q.xz);
+  let gajo = atan2(q.z, q.x) * 24.0 / 6.2831853;
+  let half = fract(gajo) - 0.5;
+  let cut = smoothstep(0.25, 0.8, deep) * (1.0 - smoothstep(2.35, 2.6, deep));
+  let side = select(-1.0, 1.0, half > 0.0);
+  let across = spin(vec3f(-q.z, 0.0, q.x) / max(deep, 0.001), board.glass.w);
+  p += across.xz * side * 0.26 * cut;
+  let width = max(fine * 1.2, 0.022) / max(deep * 0.2618, 0.05);
+  let ridge = (1.0 - smoothstep(0.0, width, abs(half))) - (1.0 - smoothstep(0.0, width, 0.5 - abs(half)));
+
+  let gx = dpdx(in.world.xz) * 1.2;
+  let gy = dpdy(in.world.xz) * 1.2;
+  let uv = p / (BAKED * 2.0) + 0.5;
+  let wood = textureSampleGrad(color_a, grain_smp, uv, gx / (BAKED * 2.0), gy / (BAKED * 2.0));
+  let grain = textureSampleGrad(relief_a, grain_smp, uv, gx / (BAKED * 2.0), gy / (BAKED * 2.0));
+  var under = surface(vec3f(p.x, 0.0, p.y), vec3f(0.0, 1.0, 0.0), p, in.clip.xy, wood, grain, gx, gy);
+
+  let shadow = sun_shadow(scene, shadow_map, shadow_cmp, in.world, n, in.clip.xy);
+  let sun = scene.light_color.rgb * scene.light.w * shadow;
+  // Cada gajo mira para otro lado: unos agarran la ventana y otros quedan en sombra.
+  let lean = dot(across.xz * side, normalize(scene.light.xz));
+  under *= 1.0 + cut * (0.30 * lean + 0.55 * ridge);
+  under += sun * cut * (0.010 * max(lean, 0.0) + 0.030 * max(ridge, 0.0));
+
+  // Lo que entra muy de costado ya no sale por abajo: rebota y trae el salón.
+  let trapped = smoothstep(0.80, 0.58, -ray.y);
+  let bounced = room(vec3f(ray.x, -ray.y, ray.z), 0.10) * scene.light.w * mix(0.4, 1.0, shadow) * 0.62 + under * 0.70;
+  under = mix(under, bounced, trapped);
+  under *= 1.0 + flutes * (0.34 * rib + 0.55 * smoothstep(0.72, 1.0, rib));
+  // La muesca es una canaleta: el fondo deja pasar todo y los costados se van a oscuro.
+  under *= 1.0 + notch * (0.55 * smoothstep(0.55, 0.95, n.y) - 0.42 * (1.0 - smoothstep(0.55, 0.9, n.y)));
+  // Vidrio común, apenas verdoso donde es más grueso.
+  let thick = reach + 1.2 * smoothstep(2.3, 2.9, radius);
+  under *= exp(-thick * vec3f(0.066, 0.030, 0.048));
+
+  let gloss = shade(scene, Surface(vec3f(0.0), 0.10, n, 0.05, 1.0), in.world, shadow);
+  // El canto junta luz: es lo que dibuja el borde.
+  let edge = pow(1.0 - facing, 3.0);
+  var lit = under * (1.0 - 0.55 * edge) + gloss * 1.6 + sun * 0.012 * smoothstep(2.45, 2.85, radius) * max(n.y, 0.0);
+  lit *= 1.0 + board.glass_look.y * 0.28;
+  // Por las paredes se adivinan los fósforos que quedaron detrás.
+  let solid = mix(1.0, 0.72, smoothstep(2.35, 2.75, radius));
+  return vec4f(lit * solid, solid);
 }

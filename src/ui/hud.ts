@@ -21,6 +21,7 @@ export class Hud {
   /** En pantallas grandes y en el teléfono parado son cosas de la mesa: el botón sólo aparece con el teclado. */
   readonly looks: HTMLButtonElement;
   readonly music: HTMLButtonElement;
+  readonly exit: HTMLButtonElement;
   #sound: HTMLButtonElement;
   #hint = h("p", { class: "hint" });
   #hintText = "";
@@ -40,10 +41,11 @@ export class Hud {
     const looks = (this.looks = button({ class: "bar-button suplente", "aria-expanded": "false" }, hooks.looks, "Estética"));
     onHold(looks, HOLD_TO_EDIT, () => hooks.edit(looks));
     this.music = button({ class: "bar-button suplente escena" }, hooks.music, icon("music", true), "Música");
+    this.exit = button({ class: "bar-button suplente" }, hooks.leave, "Salir");
     this.el = h(
       "div",
       { class: "hud" },
-      h("div", { class: "bar" }, h("div", {}, button({ class: "bar-button suplente" }, hooks.leave, "Salir")), h("div", {}, this.undo, this.redo), h("div", {}, this.#sound, this.music, looks)),
+      h("div", { class: "bar" }, h("div", {}, this.exit), h("div", {}, this.undo, this.redo), h("div", {}, this.#sound, this.music, looks)),
       h("div", { class: "keys" }, ...this.#add),
       this.#hint,
       this.#live,

@@ -47,32 +47,6 @@ const stripes = (ctx: Ctx, colors: string[], n: number) => {
   }
 };
 
-/** Escudo de punta: ancho `w`, centrado en (x, y). */
-function shield(ctx: Ctx, x: number, y: number, w: number, h: number): void {
-  ctx.beginPath();
-  ctx.moveTo(x - w / 2, y - h / 2);
-  ctx.quadraticCurveTo(x - w / 4, y - h / 2 + h * 0.07, x, y - h / 2 - h * 0.03);
-  ctx.quadraticCurveTo(x + w / 4, y - h / 2 + h * 0.07, x + w / 2, y - h / 2);
-  ctx.bezierCurveTo(x + w * 0.56, y + h * 0.1, x + w * 0.34, y + h * 0.36, x, y + h / 2);
-  ctx.bezierCurveTo(x - w * 0.34, y + h * 0.36, x - w * 0.56, y + h * 0.1, x - w / 2, y - h / 2);
-  ctx.closePath();
-}
-
-function crest(ctx: Ctx, box: [number, number, number, number], rim: string, line: string, inside: () => void): void {
-  const [x, y, w, h] = box;
-  shield(ctx, x, y, w + 22, h + 24);
-  ctx.fillStyle = line;
-  ctx.fill();
-  shield(ctx, x, y, w + 12, h + 13);
-  ctx.fillStyle = rim;
-  ctx.fill();
-  ctx.save();
-  shield(ctx, x, y, w, h);
-  ctx.clip();
-  inside();
-  ctx.restore();
-}
-
 function word(ctx: Ctx, text: string, x: number, y: number, cap: number, room: number, color: string, edge?: string): void {
   ctx.save();
   ctx.textAlign = "center";
@@ -171,17 +145,9 @@ const CLUBS: Record<ClubId, Club> = {
       { text: "DE ALMAGRO", y: 132, cap: 25, color: white, room: 250, outline: "#101a3d" },
       { text: "BOEDO", y: 492, cap: 18, color: white, room: 90, outline: "#101a3d" },
     ],
+    badge: { y: 292, h: 244 },
     crest(ctx) {
-      crest(ctx, [W / 2, 300, 186, 214], white, "#101a3d", () => {
-        for (let i = 0; i < 7; i++) {
-          ctx.fillStyle = i % 2 ? "#c0232d" : "#1b2f6e";
-          ctx.fillRect(W / 2 - 93 + (i * 186) / 7, 150, 28, 320);
-        }
-        ctx.fillStyle = white;
-        ctx.fillRect(100, 180, 320, 56);
-      });
-      word(ctx, "CASLA", W / 2, 218, 28, 136, "#1b2f6e");
-      star(ctx, W / 2, 448, 20, white);
+      star(ctx, W / 2, 450, 19, white);
     },
   },
   racing: {
@@ -194,17 +160,10 @@ const CLUBS: Record<ClubId, Club> = {
       { text: "AVELLANEDA", y: 136, cap: 24, color: "#12203f", room: 240, outline: white },
       { text: "ARGENTINA", y: 496, cap: 14, color: "#12203f", room: 100, outline: white },
     ],
+    // Es cuadrado de abajo: más grande, se saldría del triángulo.
+    badge: { y: 280, h: 218 },
     crest(ctx) {
-      crest(ctx, [W / 2, 302, 186, 214], white, "#12203f", () => {
-        for (let i = 0; i < 7; i++) {
-          ctx.fillStyle = i % 2 ? white : "#69aedb";
-          ctx.fillRect(W / 2 - 93 + (i * 186) / 7, 150, 28, 320);
-        }
-        ctx.fillStyle = "#12203f";
-        ctx.fillRect(100, 180, 320, 58);
-      });
-      word(ctx, "RC", W / 2, 219, 32, 120, white);
-      star(ctx, W / 2, 450, 20, "#12203f");
+      star(ctx, W / 2, 444, 20, "#12203f");
     },
   },
   independiente: {

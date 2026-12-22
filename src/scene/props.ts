@@ -1,6 +1,8 @@
-// Lo que se toca en la escena además de los fósforos, sólo en pantallas grandes: la radio, la libreta
-// donde se escriben los equipos, con su tapa, y el mazo boca abajo. Acá están su forma, dónde se paran y cómo se los señala.
+// Lo que se toca en la escena además de los fósforos: la radio, la libreta donde se escriben los equipos,
+// con su tapa, el mazo boca abajo y el cenicero. Acá están su forma, dónde se paran y cómo se los señala.
+// La del cenicero, que es de vidrio, está en `ashtray.ts`.
 
+import { ASHTRAY } from "./ashtray.ts";
 import type { Movable } from "./boxes.ts";
 import type { P } from "./cloth.ts";
 import { COVER, COVER_ROWS, PAGE, RING, coverHalf, coverPose, covered, type CoverPose } from "./cover.ts";
@@ -9,7 +11,7 @@ import { Spring, add, clamp, compose, corners, euler, hitBox, lerp, mulQ, neares
 import { Mesher, rgb, type Rgb } from "./mesher.ts";
 import type { Mesh } from "./meshes.ts";
 
-export const PROP_IDS = ["radio", "libreta", "mazo"] as const;
+export const PROP_IDS = ["radio", "libreta", "mazo", "cenicero"] as const;
 export type PropId = (typeof PROP_IDS)[number];
 
 /** Lo que entiende `prop-main.wgsl`. */
@@ -223,12 +225,12 @@ export function paintProps(brand: ImageBitmap): HTMLCanvasElement {
 }
 
 const spot = (x: number, z: number, yaw = 0, y = 0): Spot => ({ x, y, z, yaw });
-const GONE: Record<PropId, Spot> = { radio: spot(-64, -5, 0.3), libreta: spot(-60, 3.4, 0.35), mazo: spot(66, 4, -0.4) };
+const GONE: Record<PropId, Spot> = { radio: spot(-64, -5, 0.3), libreta: spot(-60, 3.4, 0.35), mazo: spot(66, 4, -0.4), cenicero: spot(62, 32, 1.4) };
 
 /** La recepción en pantalla grande: la libreta al medio, la radio a la izquierda. Con más ancho se separan. */
 export function lobbySpots(aspect: number): Record<PropId, Spot> {
   const wide = clamp(aspect - 1.33, -0.2, 0.75);
-  return { radio: spot(-9.3 - wide * 6, -4.6, 0.3), libreta: spot(0, 3.3), mazo: GONE.mazo };
+  return { radio: spot(-9.3 - wide * 6, -4.6, 0.3), libreta: spot(0, 3.3), mazo: GONE.mazo, cenicero: GONE.cenicero };
 }
 
 /** En pantallas chicas: parado, la libreta atrás y la caja adelante; acostado, una al lado de la otra. */
@@ -303,7 +305,7 @@ const PEEK = 0.32;
 const TOP: V3 = [0, PAGE.height * Math.cos(PAGE.lean), -PAGE.height * Math.sin(PAGE.lean)];
 
 export class Props {
-  readonly all: Record<PropId, Prop> = { radio: new Prop(GONE.radio), libreta: new Prop(GONE.libreta), mazo: new Prop(GONE.mazo) };
+  readonly all: Record<PropId, Prop> = { radio: new Prop(GONE.radio), libreta: new Prop(GONE.libreta), mazo: new Prop(GONE.mazo), cenicero: new Prop(GONE.cenicero) };
   /** Rueda del volumen, antena (0 plegada, 1 parada), luz del dial y carta de arriba corrida. */
   readonly volume = new Spring(0.6, 0.25);
   readonly antenna = new Spring(1, 0.8, 0.85);
@@ -336,20 +338,30 @@ export class Props {
     return springs.some((s) => !s.settled(2e-3));
   }
 
-  /** ¿Hay algo cerca del cuadro? */
+  #near(id: PropId): boolean {
+    return Math.abs(this.all[id].x.value) < 50;
+  }
+
+  /** ¿Hay algo cerca del cuadro, además del cenicero? */
   get visible(): boolean {
-    return PROP_IDS.some((id) => Math.abs(this.all[id].x.value) < 50);
+    return PROP_IDS.some((id) => id !== "cenicero" && this.#near(id));
+  }
+
+  get glass(): boolean {
+    return this.#near("cenicero");
   }
 
   /** Qué toca el rayo que sale del ojo, y a qué distancia. */
   at(from: V3, dir: V3): { id: PropId; far: number } | null {
     let best: { id: PropId; far: number } | null = null;
-    const { radio, libreta, mazo } = this.all;
+    const { radio, libreta, mazo, cenicero } = this.all;
     const k = this.size.value;
+    const { radius, height } = ASHTRAY;
     const tries: [PropId, number][] = [
       ["radio", hitBox(from, dir, radio.pos, radio.quat, ...RADIO_BOUNDS)],
       ["libreta", hitBox(from, dir, libreta.pos, mulQ(libreta.quat, LEAN), scale([-PAGE.width / 2, 0, -0.7], k), scale([PAGE.width / 2, PAGE.height + 0.4, 0.1], k))],
       ["mazo", hitBox(from, dir, mazo.pos, mazo.quat, [-CARD.width / 2 - 0.3, 0, -CARD.height / 2 - 0.3], [CARD.width / 2 + 0.3, CARD.pile, CARD.height / 2 + 0.3])],
+      ["cenicero", hitBox(from, dir, cenicero.pos, [0, 0, 0, 1], [-radius, 0, -radius], [radius, height, radius])],
     ];
     for (const [id, far] of tries) if (far < (best?.far ?? Infinity)) best = { id, far };
     return best;
@@ -384,7 +396,7 @@ export class Props {
   /** Dónde poner el nombre de cada cosa. */
   above(id: PropId): V3 {
     const { pos, quat } = this.all[id];
-    return add(pos, rotate(quat, id === "radio" ? [0, H + 0.6, 0] : id === "mazo" ? [0, CARD.pile, -CARD.height / 2 - 0.4] : scale(TOP, this.size.value)));
+    return add(pos, rotate(quat, id === "radio" ? [0, H + 0.6, 0] : id === "mazo" ? [0, CARD.pile, -CARD.height / 2 - 0.4] : id === "cenicero" ? rotate([-quat[0], -quat[1], -quat[2], quat[3]], [0, ASHTRAY.height, -ASHTRAY.radius - 0.3]) : scale(TOP, this.size.value)));
   }
 
   /** El pie de la radio, del lado de quien mira: lo más abajo que se la ve. */

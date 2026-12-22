@@ -41,6 +41,11 @@ medias, se ofrece seguirla. En una computadora se maneja todo desde la escena: l
 música, la caja de fósforos la estética y *Partidas anteriores* el historial. En el teléfono la
 caja también abre la estética, y arriba quedan los botones de música e historial.
 
+**La primera partida.** Una guía de cinco marcas (`src/ui/guide.ts`) señala, en orden: el lado que se
+toca para anotar, el cenicero para deshacer, la caja para la estética, el mazo para salir y la radio.
+Se pasa con *Siguiente*, con *Saltear* se cierra, y hacer lo que dice también la hace avanzar. Se ve
+una sola vez; si se sale a la mitad, la próxima partida sigue por donde quedó (`truco:guia:v1`).
+
 **Historial.** Agrupado por usuario: cada nombre muestra lo ganado y lo perdido y, al
 desplegarlo, su versus contra cada rival con todas las partidas entre los dos. No
 importan mayúsculas ni acentos, y en las parejas tampoco el orden (`Emi/Castel` y
@@ -58,10 +63,12 @@ el último punto, que se pueden tocar sin esperar.
 
 **Corregir.** *Deshacer* (`Z`) y rehacer (`Mayús+Z`) andan siempre, incluso después de
 una quema o de ganar. Arrastrar el último fósforo al otro lado le pasa el punto;
-llevarlo a la caja lo saca. `←` y `→` anotan desde el teclado.
+llevarlo a la caja lo saca. `←` y `→` anotan desde el teclado. Lo que se deshace se corre por la mesa
+y cae en el cenicero de vidrio; tocarlo también deshace, y se le puede soltar un fósforo adentro.
+Al rehacer, el fósforo vuelve de ahí.
 
-**Acomodar la mesa.** Durante la partida, manteniendo apretada un instante una caja, la radio o el
-mazo se levanta y se lleva a otro lado; con `R` apretada gira. El mantel de los costados se
+**Acomodar la mesa.** Durante la partida, manteniendo apretada un instante una caja, la radio, el
+mazo o el cenicero se levanta y se lleva a otro lado; con `R` apretada gira. El mantel de los costados se
 arrastra directamente: con `R` lo gira el mouse y con `D` se saca. Vuelve al elegir otra vez esa
 mesa en *Estética*.
 
@@ -114,9 +121,12 @@ cumpla y crearla en `src/main.ts` en lugar de `LocalHistoryStore`.
   una caja y `lacquer`, la lámina con las partes que llevan laca. El logo y la hoja de Tres
   Patitos están en vectores al lado de su etiqueta.
 - `src/scene/bar.ts` — el bar, en geometría de verdad y en una sola malla armada con
-  `mesher.ts`. `pennants.ts` dibuja los banderines. Su sombra se calcula una vez por
+  `mesher.ts`. `pennants.ts` dibuja los banderines; `cellar.ts`, la vinoteca: qué hay en cada
+  centímetro de los estantes (`SHELVES`), las etiquetas de los vinos y las copas. Su sombra se calcula una vez por
   ancho de pantalla.
-- `src/scene/props.ts` — la radio, la libreta y el mazo. `cover.ts` es el giro de la tapa, en
+- `src/scene/ashtray.ts` — el cenicero y cómo quedan los fósforos adentro. El vidrio, con lo que deforma
+  y la luz que junta sobre la mesa, está en `table.wgsl`.
+- `src/scene/props.ts` — la radio, la libreta, el mazo y el cenicero. `cover.ts` es el giro de la tapa, en
   cuentas puras; `cover-art.ts` la pinta y `curl.wgsl` la dobla. El formulario es HTML de verdad,
   apoyado sobre la hoja con la misma matriz que la dibuja.
 - `src/scene/trophy.ts` — el cuadro de la partida ganada: cuándo se endereza, se prende y se escribe, y
@@ -143,5 +153,5 @@ reducido en el sistema, la tapa no gira, los fósforos vuelan menos y el grano q
 ## Antes de publicarlo
 
 El logo de la tapa, la marca de la radio, las cajas de fósforos, los escudos y colores de los
-clubes, las fotos de los cuadros, la de Maradona y la de la camiseta son de sus dueños. Para uso propio no molesta; para un sitio público hace falta permiso o
-cambiarlos. Están en `src/assets/` y en `src/scene/pennants.ts`.
+clubes, los nombres y etiquetas de los vinos, las copas, las fotos de los cuadros, la de Maradona y la de la camiseta son de sus dueños. Para uso propio no molesta; para un sitio público hace falta permiso o
+cambiarlos. Están en `src/assets/`, en `src/scene/pennants.ts` y en `src/scene/cellar.ts`.

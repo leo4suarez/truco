@@ -58,7 +58,7 @@ test("la música no satura, no tiene silencios y el bucle empalma", () => {
 
 test("los efectos y el remate tienen señal sana", () => {
   const bank = renderEffects();
-  for (const sound of [...Object.values(bank.hit).flat(), ...bank.skin, ...bank.take, ...bank.back, ...bank.cloth, ...bank.page, ...bank.knob, bank.strike, bank.crackle, ...renderWin()]) {
+  for (const sound of [...Object.values(bank.hit).flat(), ...bank.skin, ...bank.take, ...bank.back, ...bank.cloth, ...bank.page, ...bank.knob, ...bank.clink, ...bank.ashtray, bank.strike, bank.crackle, ...renderWin()]) {
     assert.ok(sound.every((v) => Number.isFinite(v) && Math.abs(v) <= 1));
     assert.ok(rms(sound) > 0.004);
   }
@@ -104,9 +104,9 @@ test("el fuego da la vuelta sin corte", () => {
   assert.ok(Math.abs(crackle[0] - crackle[crackle.length - 1]) < 0.05);
 });
 
-test("apoyar la caja, la radio o el mazo suena corto, y cada vez distinto", () => {
-  const { box, radio, deck } = renderEffects();
-  for (const sounds of [box, radio, deck]) {
+test("apoyar la caja, la radio, el mazo o el cenicero suena corto, y cada vez distinto", () => {
+  const { box, radio, deck, ashtray, clink } = renderEffects();
+  for (const sounds of [box, radio, deck, ashtray, clink]) {
     assert.ok(sounds.length > 1);
     for (const sound of sounds) {
       assert.ok(rms(sound) > 0.005, "se oye");

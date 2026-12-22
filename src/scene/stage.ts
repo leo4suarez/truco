@@ -9,6 +9,7 @@ import {
 import type { SceneEdits } from "../app/scene-edits.ts";
 import type { BoxId, Kit, TableId } from "../app/settings.ts";
 import { buildBar, paintSheet } from "./bar.ts";
+import { GLASS_STRIDE, glassMesh } from "./ashtray.ts";
 import { Board, MATCH_FLOATS, MAX_MATCHES, TEAM_MATCHES, type BoardEvents } from "./board.ts";
 import { Camera } from "./camera.ts";
 import { ChalkState } from "./chalk.ts";
@@ -104,7 +105,7 @@ export class Stage {
   readonly camera = new Camera();
   readonly board: Board;
   readonly fire = new Fire();
-  /** Radio, libreta y mazo: sólo en pantallas grandes. */
+  /** Radio, libreta, mazo y cenicero. */
   readonly props = new Props();
   /** Nombre de cada equipo, en su listón. */
   readonly ribbons: [Ribbon, Ribbon];
@@ -177,6 +178,7 @@ export class Stage {
     this.#hooks = hooks;
     this.#screen = surface(gpu, canvas, { dpr: [1, 2] });
     this.board = new Board(hooks);
+    this.board.tray = this.props.all.cenicero;
     this.ribbons = [new Ribbon(gpu, "liston-a"), new Ribbon(gpu, "liston-b")];
     this.states = [new ChalkState(gpu, "tiza-a"), new ChalkState(gpu, "tiza-b")];
   }
@@ -189,7 +191,7 @@ export class Stage {
     stage.#surface = stage.#nextSurface = under(look.table);
     stage.#wood = await stage.#bakeWood(stage.#surface);
     // Hasta que haga falta el mantel, ocupa su lugar la misma mesa.
-    stage.#r.table.set({ cloth_color: stage.#wood.color, cloth_relief: stage.#wood.relief });
+    stage.#onTable({ cloth_color: stage.#wood.color, cloth_relief: stage.#wood.relief });
     stage.#bindWood();
     if (look.table === "nogal-mantel") {
       await stage.#bringCloth();
@@ -199,7 +201,7 @@ export class Stage {
     await Promise.all(TEAMS.map((side) => stage.setKit(side, look.kits[side])));
     const { r, t } = { r: stage.#r, t: stage.#targets };
     await Promise.all([
-      ...[r.bar, r.table, ...r.ribbons.map((x) => x.main), ...r.matches.map((m) => m.main), r.smallBoxes, r.bigBox, r.props, r.flames].map((d) => d.compile(t.main)),
+      ...[r.bar, r.table, ...r.ribbons.map((x) => x.main), ...r.matches.map((m) => m.main), r.smallBoxes, r.bigBox, r.props, r.glass, r.flames].map((d) => d.compile(t.main)),
       ...[...r.matches.map((m) => m.shadow), r.smallShadow, r.bigShadow, r.propShadow, ...r.ribbons.map((x) => x.shadow)].map((d) => d.compile(r.shadow)),
       ...[...r.matches.map((m) => m.contact), r.smallContact, r.bigContact, r.propContact, ...r.ribbons.map((x) => x.contact)].map((d) => d.compile(r.contact)),
       r.barDepth.compile(r.barShadow),
@@ -239,9 +241,13 @@ export class Stage {
     });
     const depthMap = { shadow_map: shadow.depth!, shadow_cmp: compare };
 
-    const table = draw(gpu, {
-      label: "mesa", shader: tableShader, vertices: 24,
-      set: { scene, ...depthMap, contact_map: contact, smp: linear, grain_smp: grain, state_a: this.states[0].texture, state_b: this.states[1].texture },
+    const tableSet = { scene, ...depthMap, contact_map: contact, smp: linear, grain_smp: grain, state_a: this.states[0].texture, state_b: this.states[1].texture };
+    const table = draw(gpu, { label: "mesa", shader: tableShader, vertices: 24, set: tableSet });
+    // El vidrio calcula la mesa que tiene debajo: es el mismo programa, con otra entrada.
+    const glass = draw(gpu, {
+      label: "cenicero", shader: tableShader, entry: { vertex: "vs_glass", fragment: "fs_glass" }, cull: "back",
+      geometry: this.#geometry(glassMesh(), GLASS_STRIDE, { position: 0, normal: 12 }, "cenicero"),
+      set: tableSet, blend: { color: { src: "one", dst: "one-minus-src-alpha" }, alpha: { src: "zero", dst: "one" } },
     });
 
     // El bar es una sola malla quieta: su sombra se calcula una vez por cada ancho de pantalla.
@@ -329,7 +335,7 @@ export class Stage {
     const matches = TEAMS.map((side) => this.#matchDraws(side, matchMesh(MATCHES.clasico.mesh), { scene, matches: matchBuffer, style: matchStyle, ...depthMap }, matchBuffer, bias, max));
 
     return {
-      linear, shadow, contact, contactB, matchBuffer, partBuffer, puffBuffer, scene, bar, barDepth, barShadow, barUniform, table, labels,
+      linear, shadow, contact, contactB, matchBuffer, partBuffer, puffBuffer, scene, bar, barDepth, barShadow, barUniform, table, glass, labels,
       smallBoxes, bigBox, flames, ribbons, bias, max, depthMap,
       propBuffer,
       props: draw(gpu, {
@@ -349,6 +355,11 @@ export class Stage {
       present: effect(gpu, presentShader, { label: "imagen", set: { smp: linear } }),
       matches,
     };
+  }
+
+  /** La mesa y el cenicero comparten todo lo que se dibuja sobre la madera. */
+  #onTable(set: Record<string, unknown>): void {
+    for (const d of [this.#r.table, this.#r.glass]) d.set(set as never);
   }
 
   #geometry(mesh: Mesh, floats: number, attributes: Record<string, number>, label: string) {
@@ -445,7 +456,7 @@ export class Stage {
     if (this.#nextWood) this.#finishSwap();
     this.#nextWood = next;
     this.#nextSurface = surface;
-    this.#r.table.set({ color_b: next.color, relief_b: next.relief });
+    this.#onTable({ color_b: next.color, relief_b: next.relief });
     this.#swap = new Spring(0.001, this.reducedMotion ? 0.3 : 0.85);
     this.#swap.target = 1;
     this.wake();
@@ -461,7 +472,7 @@ export class Stage {
       return;
     }
     this.#cloth = cloth;
-    this.#r.table.set({ cloth_color: cloth.color, cloth_relief: cloth.relief });
+    this.#onTable({ cloth_color: cloth.color, cloth_relief: cloth.relief });
   }
 
   /** Dónde queda el borde de cada tela. Se corren junto con la cámara. */
@@ -505,10 +516,10 @@ export class Stage {
     }) ?? -1;
   }
 
-  /** Lo que se levanta y se mueve en la partida, en el orden en que se guarda: las tres cajas, la radio y el mazo. */
+  /** Lo que se levanta y se mueve en la partida, en el orden en que se guarda: las tres cajas, la radio, el mazo y el cenicero. */
   get things(): readonly Movable[] {
-    const { radio, mazo } = this.props.all;
-    return [...this.board.boxes.all, radio, mazo];
+    const { radio, mazo, cenicero } = this.props.all;
+    return [...this.board.boxes.all, radio, mazo, cenicero];
   }
 
   clothPull(i: number): Pull {
@@ -570,8 +581,8 @@ export class Stage {
 
   #bindWood(): void {
     const { color, relief } = this.#wood;
-    if (!this.#cloth) this.#r.table.set({ cloth_color: color, cloth_relief: relief });
-    this.#r.table.set({ color_a: color, relief_a: relief, color_b: color, relief_b: relief });
+    if (!this.#cloth) this.#onTable({ cloth_color: color, cloth_relief: relief });
+    this.#onTable({ color_a: color, relief_a: relief, color_b: color, relief_b: relief });
   }
 
   async #bakeWood(id: Surface): Promise<Wood> {
@@ -822,9 +833,10 @@ export class Stage {
     const { camera, board, fire } = this;
     camera.aspect = this.#screen.size[0] / this.#screen.size[1];
     let active = camera.step(dt);
+    // Primero los objetos: lo que hay en el cenicero va con él.
+    active = this.props.step(dt) || active;
     active = board.step(dt) || active;
     active = fire.step(dt, board.bodies, camera.up, this.reducedMotion) || active;
-    active = this.props.step(dt) || active;
     const swinging = this.trophy.step(dt);
     if (swinging) this.#swung = true;
     active = swinging || active;
@@ -923,8 +935,9 @@ export class Stage {
     const { layout } = board;
     const box = (n: Rect) => [n.x0, n.z0, n.x1 - n.x0, n.z1 - n.z0];
     const ghost = (i: 0 | 1) => [this.ghostAt[i].x, this.ghostAt[i].z, this.ghostAt[i].yaw, this.ghost[i].value];
+    const { radio, libreta, mazo, cenicero } = props.all;
     const cloths = [0, 1, 2].map((i) => pulled(this.#hem(i), this.clothPull(i)));
-    r.table.set({
+    this.#onTable({
       board: {
         // En juego la mesa llega más allá del cuadro; en la recepción se le ve el borde del fondo.
         size: [lerp(TABLE.x + 100, TABLE.x + 24, lobby), lerp(TABLE.z + 46, TABLE.z, lobby), this.#swap ? clamp(this.#swap.value) : 0, this.reducedMotion ? 1 : 0],
@@ -942,12 +955,13 @@ export class Stage {
         line_alpha: [this.lines[0].value, this.lines[1].value, this.lines[1].value, 0],
         ghosts: [ghost(0), ghost(1)],
         hover: [this.hover[0].value, this.hover[1].value, MATCH_LENGTH, 0.2],
+        glass: [cenicero.x.value, cenicero.z.value, Math.max(0, cenicero.y.value), cenicero.yaw.value],
+        glass_look: [props.glass ? 1 : 0, cenicero.glow.value, 0, 0],
       },
     });
     const { all } = board.boxes;
     const boxLook = { glow: [...all.map((b) => b.glow.value), 0], team: [...all.map((b) => b.team), 0] };
     for (const d of [r.smallBoxes, r.bigBox]) d.set({ look: boxLook });
-    const { radio, libreta, mazo } = props.all;
     r.props.set({ look: { glow: [radio.glow.value, libreta.glow.value, mazo.glow.value, 0], power: props.power.value, lamp: 0.58 * lobby } });
     // El foco va a la mesa o, si la caja está en el aire, a la caja.
     // Con la libreta corrida al fondo, se enfoca allá: es lo que hay que leer.
@@ -1022,6 +1036,7 @@ export class Stage {
         p.draw(r.bigBox);
         for (const d of onTable) p.draw(d);
         for (const side of TEAMS) p.draw(r.matches[side].main, { instances: count[side] });
+        if (props.glass) p.draw(r.glass);
         // Después de la mesa: lo que ella tapa ya no se calcula.
         if (lobby > 0.02) p.draw(r.bar);
         if (fire.count) p.draw(r.flames, { instances: fire.count });

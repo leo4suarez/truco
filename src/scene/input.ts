@@ -1,7 +1,7 @@
 // Puntero sobre la mesa: clic en un lado para anotar, o sacar el fósforo de la caja y soltarlo.
 // La mano se sigue uno a uno; al soltar, el fósforo hereda la velocidad con la que venía.
 // El mantel corrido también se agarra: un clic encima anota igual que en la madera, arrastrarlo lo mueve
-// y, con la R apretada, gira; con la D se lo saca de la mesa. En la partida las cajas, la radio y el mazo se levantan manteniéndolos apretados
+// y, con la R apretada, gira; con la D se lo saca de la mesa. En la partida las cajas, la radio, el mazo y el cenicero se levantan manteniéndolos apretados
 // y van con la mano; mientras dura la R, giran solos. En el menú no: ahí mantener la caja abre el editor
 // de la escena, y es él quien mueve las cosas.
 
@@ -24,12 +24,13 @@ const SPIN = 0.0042;
 /** Radianes por segundo a los que gira lo que se levantó, y qué tan rápido arranca y frena. */
 const WHIRL = 1.9;
 const EASE = 8;
-/** Lugar de la radio y del mazo en `stage.things`, después de las tres cajas. */
-const THINGS: Partial<Record<PropId, number>> = { radio: 3, mazo: 4 };
+/** Lugar de la radio, del mazo y del cenicero en `stage.things`, después de las tres cajas. */
+const THINGS: Partial<Record<PropId, number>> = { radio: 3, mazo: 4, cenicero: 5 };
 
 export interface TableActions {
   add(side: Side, body?: Body): void;
-  remove(side: Side): void;
+  /** `tray`: se lo soltó en el cenicero, y no en la caja. */
+  remove(side: Side, tray?: boolean): void;
   transfer(from: Side, body: Body): void;
   /** Clic en la caja del medio: no se sabe para qué lado va. */
   askSide(): void;
@@ -43,7 +44,7 @@ export interface TableActions {
   lift(thing: number, x: number): void;
   /** Se la apoyó en ese punto de la mesa, mirando para ese lado. */
   rest(thing: number, at: P, yaw: number): void;
-  /** Se tocó la radio o el mazo. */
+  /** Se tocó la radio, el mazo o el cenicero. */
   prop(id: PropId): void;
   /** Se tocó la caja de un equipo, o los fósforos de la recepción. */
   dress(side: Side): void;
@@ -69,7 +70,7 @@ interface Spotted {
   prop: PropId | null;
 }
 
-const NAMES: Record<PropId, string | null> = { radio: "Música", mazo: "Salir", libreta: null };
+const NAMES: Record<PropId, string | null> = { radio: "Música", mazo: "Salir", cenicero: "Deshacer", libreta: null };
 
 interface Press {
   id: number;
@@ -391,7 +392,8 @@ export class TableInput {
     const none = { x, z, box: -1, body: undefined, side: (x < 0 ? 0 : 1) as Side, cloth, prop: null };
     const { scenic } = this.actions;
     const dir = camera.ray(nx, ny);
-    const thing = scenic ? props.at(camera.eye, dir) : null;
+    // Con el teléfono acostado no hay radio ni mazo, pero el cenicero está igual.
+    const thing = scenic || this.enabled ? props.at(camera.eye, dir) : null;
     if (!this.enabled) {
       const box = scenic ? board.boxes.touch(camera.eye, dir) : Infinity;
       if (thing && thing.far < box) return { ...none, cloth: -1, prop: thing.id };
@@ -491,12 +493,13 @@ export class TableInput {
       const reach = this.#hand[0] + this.#velocity[0] * 0.09;
       const side: Side = reach < 0 ? 0 : 1;
       const slow = Math.hypot(this.#velocity[0], this.#velocity[2]) < 40;
-      const overBox = slow && this.#pick().box >= 0;
+      const overTray = slow && board.over(this.#hand[0], this.#hand[2]);
+      const overBox = overTray || (slow && this.#pick().box >= 0);
       const body = board.drop()!;
       if (from === null) {
         if (overBox) board.returnHeld(body);
         else this.actions.add(side, body);
-      } else if (overBox) this.actions.remove(from);
+      } else if (overBox) this.actions.remove(from, overTray);
       else if (side !== from) this.actions.transfer(from, body);
       else board.returnHeld(body);
     } else {

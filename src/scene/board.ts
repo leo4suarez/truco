@@ -3,6 +3,7 @@
 // propio movimiento, así se puede anotar o deshacer sin esperar a que termine el anterior.
 
 import { HALF, matchStatus, slotOf, type Side, type Target } from "../app/rules.ts";
+import { ASHTRAY, ASHTRAY_ROOM, lying } from "./ashtray.ts";
 import { Boxes } from "./boxes.ts";
 import { LOBBY, lobbyMatches, MATCH_LENGTH as L, MATCH_RADIUS as R, createLayout, type Layout, type Slot } from "./layout.ts";
 import { TAU, add, clamp, easeOut, euler, lerp, nearestAngle, rotate, scale, seeded, type Quat, type V3 } from "./math.ts";
@@ -14,7 +15,7 @@ export const TEAM_MATCHES = 128;
 export const MAX_MATCHES = TEAM_MATCHES * 2;
 export const MATCH_FLOATS = 12;
 
-type Mode = "leaving" | "flying" | "falling" | "rest" | "held" | "returning" | "entering";
+type Mode = "leaving" | "flying" | "falling" | "rest" | "held" | "returning" | "entering" | "tossed" | "dropping" | "discarded" | "sinking";
 
 export interface Body {
   side: Side | null;
@@ -24,6 +25,10 @@ export interface Body {
   seed: number;
   mode: Mode;
   clock: number;
+  /** Está adentro del cenicero: primero sube, para no atravesar el vidrio. */
+  climb: boolean;
+  /** Ya adentro: a qué altura del cenicero está. */
+  nest: number;
   from: V3;
   axis: V3;
   box: number;
@@ -56,9 +61,27 @@ export interface BoardEvents {
   impact(force: number, x: number): void;
   take(x: number): void;
   back(x: number): void;
+  /** Un fósforo cayó en el cenicero. */
+  clink(force: number, x: number): void;
   ignite(side: Side, final: boolean): void;
   /** Terminaron de quemarse las malas. */
   burned(side: Side): void;
+}
+
+/** Dónde está el cenicero. Lo que tiene adentro va con él. */
+export interface Tray {
+  readonly pos: V3;
+  readonly yaw: { readonly value: number };
+}
+
+export interface SyncOptions {
+  /** La mesa se arma con ese puntaje: nada se quema ni se deshace. */
+  arrive?: boolean;
+  adopt?: { body: Body; side: Side };
+  /** Los que sobran van al cenicero, en vez de volver a la caja. */
+  toss?: boolean;
+  /** El que falta sale del cenicero, si hay alguno de ese equipo. */
+  recover?: boolean;
 }
 
 const damp = (value: number, velocity: number, target: number, response: number, damping: number, h: number): [number, number] => {
@@ -83,6 +106,9 @@ export class Board {
   /** Llegó a 15 y las malas todavía están cayendo o ardiendo. */
   #closing: [boolean, boolean] = [false, false];
   #lobby = true;
+  /** Lo que hay en el cenicero, o va en camino, desde el fondo. */
+  #ashes: Body[] = [];
+  tray: Tray = { pos: [0, 0, 0], yaw: { value: 0 } };
   reducedMotion = false;
   playing = false;
 
@@ -104,6 +130,7 @@ export class Board {
       for (const body of map.values()) this.#sendBack(body);
       map.clear();
     }
+    this.#empty();
     this.boxes.lobby(instant);
     this.#loose().forEach((slot, i) => {
       const body = this.#create(null, i, 200 + i, slot);
@@ -155,6 +182,7 @@ export class Board {
     this.#target = target;
     this.#scores = [0, 0];
     this.#fire = [null, null];
+    this.#empty();
     for (const body of this.bodies) if (body.side === null) this.#sendBack(body);
     for (const map of this.#placed) {
       for (const body of map.values()) this.#sendBack(body);
@@ -180,22 +208,40 @@ export class Board {
   }
 
   /** Lleva la mesa al puntaje dado. */
-  sync(scores: [number, number], target: Target, options: { arrive?: boolean; adopt?: { body: Body; side: Side } } = {}): void {
+  sync(scores: [number, number], target: Target, options: SyncOptions = {}): void {
     const before = this.#scores;
     this.#scores = [...scores];
     this.#target = target;
+    // Al deshacer o rehacer un cambio de lado, el fósforo cruza la mesa: no pasa por la caja ni por el cenicero.
+    const crossing = (options.toss || options.recover) && (scores[0] - before[0]) * (scores[1] - before[1]) < 0;
+    let spare: Body | undefined;
+    for (const side of [0, 1] as const) {
+      const placed = this.#placed[side];
+      const last = before[side] - 1;
+      const burnt = !placed.has(last) && matchStatus(last, before[side], target, this.layout.view) === "gone";
+      for (const [index, body] of placed) {
+        if (index < scores[side]) continue;
+        placed.delete(index);
+        if (options.adopt?.body === body) continue;
+        if (crossing && !spare && body.burn === 0) spare = body;
+        else if (options.toss) this.#toss(body);
+        else this.#sendBack(body);
+      }
+      // El que cerró las malas ya era ceniza: se rehace en su lugar y recién ahí va al cenicero.
+      if (options.toss && !crossing && burnt && last === scores[side]) {
+        const body = this.#create(side, last, side * 100 + last, this.#slot(side, last));
+        this.#lay(body);
+        this.#rekindle(body);
+        this.bodies.push(body);
+        this.#toss(body);
+      }
+    }
     for (const side of [0, 1] as const) {
       const placed = this.#placed[side];
       const score = scores[side];
       const won = score >= target;
       const crowded = this.layout.view === HALF;
       if (score !== before[side] || !crowded) this.#closing[side] = crowded && !options.arrive && target === 2 * HALF && score === HALF && before[side] < HALF;
-
-      for (const [index, body] of placed)
-        if (index >= score) {
-          placed.delete(index);
-          if (options.adopt?.body !== body) this.#sendBack(body);
-        }
 
       let order = 0;
       for (let i = 0; i < score; i++) {
@@ -212,22 +258,26 @@ export class Board {
           const scored = !options.arrive && i >= before[side];
           if (status === "gone" && !scored) continue;
           const adopted = options.adopt?.side === side && i === score - 1 ? options.adopt.body : undefined;
-          body = adopted ?? this.#create(side, i, side * 100 + i, this.#slot(side, i));
+          const known: Body | undefined = scored ? spare ?? (options.recover ? this.#recover(side) : undefined) : undefined;
+          spare = undefined;
+          body = adopted ?? known ?? this.#create(side, i, side * 100 + i, this.#slot(side, i));
           body.side = side;
           body.team = side;
           body.index = i;
           body.target = this.#slot(side, i);
           placed.set(i, body);
           if (adopted) this.#release(body);
-          else {
+          else if (known) {
+            body.mode = "flying";
+            body.clock = 0;
+            this.#aimRoll(body);
+          } else {
             this.bodies.push(body);
             const rewound = !options.arrive && before[side] > score;
             if (rewound) {
               // Vuelve de las cenizas: el fuego corre para atrás.
               this.#lay(body);
-              body.burn = 1;
-              body.ash = 1;
-              body.heat = 0.8;
+              this.#rekindle(body);
             } else if (this.boxes.all[this.#boxFor(side)]) {
               this.#fromBox(body, this.#boxFor(side));
               if (options.arrive) body.clock = -0.35 - (order++) * 0.028 - side * 0.05;
@@ -331,6 +381,12 @@ export class Board {
     return body;
   }
 
+  /** ¿Ese punto de la mesa está sobre el cenicero? */
+  over(x: number, z: number): boolean {
+    const [tx, , tz] = this.tray.pos;
+    return !this.#lobby && Math.hypot(x - tx, z - tz) < ASHTRAY.radius + 0.6;
+  }
+
   returnHeld(body: Body): void {
     if (body.side !== null && this.#placed[body.side].get(body.index) === body) this.#release(body);
     else {
@@ -365,6 +421,8 @@ export class Board {
       seed: seeded(seed + 1)(),
       mode: "rest",
       clock: 0,
+      climb: false,
+      nest: 0,
       from: [0, 0, 0],
       axis: [1, 0, 0],
       box: 0,
@@ -440,6 +498,47 @@ export class Board {
     body.rollTo = Math.round(body.roll / (Math.PI / 2)) * (Math.PI / 2);
   }
 
+  /** Vuelve de las cenizas: el fuego corre para atrás. */
+  #rekindle(body: Body): void {
+    body.burn = 1;
+    body.ash = 1;
+    body.heat = 0.8;
+  }
+
+  /** Al cenicero. Si se había quemado se rehace, como los demás. */
+  #toss(body: Body): void {
+    body.mode = "tossed";
+    body.clock = 0;
+    body.vel = [0, 0, 0];
+    if (body.side !== null) body.box = this.#boxFor(body.side);
+    if (body.ash > 0) body.clock = -0.5;
+    body.burnTo = body.ashTo = 0;
+    body.side = null;
+    body.glowTo = 0;
+    this.#aimRoll(body);
+    this.#ashes.push(body);
+    if (this.#ashes.length > ASHTRAY_ROOM) this.#ashes.shift()!.mode = "sinking";
+  }
+
+  /** El último que cayó de ese equipo, para devolverlo a la mesa. */
+  #recover(side: Side): Body | undefined {
+    const at = this.#ashes.findLastIndex((b) => b.team === side);
+    if (at < 0) return undefined;
+    const [body] = this.#ashes.splice(at, 1);
+    body.climb = body.mode === "discarded" || body.mode === "dropping";
+    if (body.mode === "tossed" && body.clock < 0) this.#lay(body);
+    return body;
+  }
+
+  /** Se vacía: cada fósforo vuelve a su caja. */
+  #empty(): void {
+    for (const body of this.#ashes) {
+      body.climb = body.mode === "discarded";
+      this.#sendBack(body);
+    }
+    this.#ashes = [];
+  }
+
   #restock(): void {
     const live = (side: Side) => [...this.#placed[side].values()].filter((b) => b.burn === 0).length;
     const [a, b] = [live(0), live(1)];
@@ -467,8 +566,21 @@ export class Board {
         this.events.burned(side);
       }
     for (const body of this.bodies)
-      if (body.mode !== "rest" || body.burn !== body.burnTo || body.ash !== body.ashTo || body.heat > 0.004 || Math.abs(body.glow - body.glowTo) > 0.01) moving = true;
+      if ((body.mode !== "rest" && !this.#lies(body)) || body.burn !== body.burnTo || body.ash !== body.ashTo || body.heat > 0.004 || Math.abs(body.glow - body.glowTo) > 0.01) moving = true;
     return moving || this.#fire.some(Boolean);
+  }
+
+  /** Quieto en el cenicero, en su altura. */
+  #lies(b: Body): boolean {
+    return b.mode === "discarded" && Math.abs(b.vel[1]) < 0.02 && Math.abs(b.pitchV) < 0.02;
+  }
+
+  /** Cómo queda en el cenicero, en la mesa. */
+  #bed(b: Body): { x: number; y: number; z: number; yaw: number; pitch: number } {
+    const { pos, yaw } = this.tray;
+    const { x, y, z, yaw: own, pitch } = lying(Math.max(0, this.#ashes.indexOf(b)), b.seed);
+    const [c, s] = [Math.cos(yaw.value), Math.sin(yaw.value)];
+    return { x: pos[0] + x * c + z * s, y: pos[1] + y, z: pos[2] - x * s + z * c, yaw: own + yaw.value, pitch };
   }
 
   #move(b: Body, h: number): void {
@@ -501,6 +613,67 @@ export class Board {
         b.vel = add(scale(b.axis, travel / span), [0, 9, 0]);
         if (b.side !== null) this.events.take(b.pos[0]);
       }
+      return;
+    }
+
+    if (b.climb) {
+      // Todavía entre las paredes de vidrio: primero para arriba.
+      [b.pos[1], b.vel[1]] = damp(b.pos[1], b.vel[1], this.tray.pos[1] + ASHTRAY.height + 1.6, 0.16, 1, h);
+      [b.pitch, b.pitchV] = damp(b.pitch, b.pitchV, 0, 0.2, 1, h);
+      if (b.pos[1] > this.tray.pos[1] + ASHTRAY.height + 0.5) b.climb = false;
+      return;
+    }
+
+    if (b.mode === "tossed") {
+      if (b.clock < 0) return;
+      const bed = this.#bed(b);
+      const quick = this.reducedMotion ? 0.2 : 0.4;
+      [b.pos[0], b.vel[0]] = damp(b.pos[0], b.vel[0], bed.x, quick, 1, h);
+      [b.pos[2], b.vel[2]] = damp(b.pos[2], b.vel[2], bed.z, quick, 1, h);
+      [b.yaw, b.yawV] = damp(b.yaw, b.yawV, nearestAngle(b.yaw, bed.yaw), 0.36, 0.9, h);
+      [b.roll, b.rollV] = damp(b.roll, b.rollV, b.rollTo, 0.4, 1, h);
+      const distance = Math.hypot(bed.x - b.pos[0], bed.z - b.pos[2]);
+      // Arranca corriéndose por la mesa y se levanta para pasar el borde.
+      const height = this.tray.pos[1] + ASHTRAY.height + 0.85 + clamp(distance * 0.06, 0, this.reducedMotion ? 0.2 : 0.9);
+      [b.pos[1], b.vel[1]] = damp(b.pos[1], b.vel[1], height, 0.24, 1, h);
+      [b.pitch, b.pitchV] = damp(b.pitch, b.pitchV, clamp(distance * 0.05, 0, 0.3) * (b.seed > 0.5 ? 1 : -1), 0.24, 0.8, h);
+      if (distance < 0.35 && b.pos[1] > this.tray.pos[1] + ASHTRAY.height + 0.2) {
+        b.mode = "dropping";
+        b.vel[1] = Math.min(b.vel[1], 0);
+      }
+      return;
+    }
+
+    if (b.mode === "dropping") {
+      const bed = this.#bed(b);
+      [b.pos[0], b.vel[0]] = damp(b.pos[0], b.vel[0], bed.x, 0.16, 1, h);
+      [b.pos[2], b.vel[2]] = damp(b.pos[2], b.vel[2], bed.z, 0.16, 1, h);
+      [b.yaw, b.yawV] = damp(b.yaw, b.yawV, nearestAngle(b.yaw, bed.yaw), 0.2, 0.7, h);
+      [b.pitch, b.pitchV] = damp(b.pitch, b.pitchV, bed.pitch, 0.15, 0.45, h);
+      [b.roll, b.rollV] = damp(b.roll, b.rollV, b.rollTo, 0.2, 0.7, h);
+      b.vel[1] -= GRAVITY * h;
+      b.pos[1] += b.vel[1] * h;
+      if (b.pos[1] > bed.y) return;
+      const speed = -b.vel[1];
+      b.pos[1] = bed.y;
+      if (speed > 6) this.events.clink(clamp(speed / 46), b.pos[0]);
+      b.vel[1] = speed > 12 ? speed * 0.24 : 0;
+      if (b.vel[1]) return;
+      b.mode = "discarded";
+      b.nest = bed.y - this.tray.pos[1];
+      return;
+    }
+
+    if (b.mode === "discarded" || b.mode === "sinking") {
+      // Adentro del cenicero va con él, y baja un lugar cuando se hunde el de más abajo.
+      const bed = this.#bed(b);
+      const gone = b.mode === "sinking";
+      const floor = bed.y - this.tray.pos[1];
+      [b.nest, b.vel[1]] = damp(b.nest, b.vel[1], gone ? floor - 0.8 : floor, 0.3, 1, h);
+      b.pos = [bed.x, this.tray.pos[1] + b.nest, bed.z];
+      b.yaw = bed.yaw;
+      [b.pitch, b.pitchV] = damp(b.pitch, b.pitchV, gone ? 0 : bed.pitch, 0.18, 0.5, h);
+      if (gone && b.nest < floor - 0.7) b.clock = Infinity;
       return;
     }
 
@@ -632,7 +805,7 @@ export class Board {
   }
 
   #fireStep(b: Body, dt: number): boolean {
-    if (b.mode === "entering" && b.clock === Infinity) return false;
+    if (b.clock === Infinity) return false;
     if (b.burnTo > b.burn) {
       b.burnDelay -= dt;
       if (b.burnDelay > 0) return true;

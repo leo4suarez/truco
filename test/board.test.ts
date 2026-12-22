@@ -1,21 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Board, type BoardEvents } from "../src/scene/board.ts";
+import { ASHTRAY } from "../src/scene/ashtray.ts";
+import { Board, type Body, type BoardEvents } from "../src/scene/board.ts";
+import type { V3 } from "../src/scene/math.ts";
 import { BIG_BOX, BOX, MATCH_LENGTH, aloft, busy, createLayout, shade, sized, type Form } from "../src/scene/layout.ts";
 
 type View = 15 | 30;
 
 function table(view: View, mode: "lados" | "centro", scores: [number, number]) {
   const log: string[] = [];
-  const events: BoardEvents = { impact() {}, take() {}, back() {}, ignite: (side, final) => log.push(`fuego ${side}${final ? " final" : ""}`), burned: (side) => log.push(`quemadas ${side}`) };
+  const events: BoardEvents = { impact() {}, take() {}, back() {}, clink: () => log.push("vidrio"), ignite: (side, final) => log.push(`fuego ${side}${final ? " final" : ""}`), burned: (side) => log.push(`quemadas ${side}`) };
   const board = new Board(events);
   const layout = createLayout(view, mode);
+  board.tray = { pos: [layout.ashtray.x, 0, layout.ashtray.z], yaw: { value: 0 } };
   board.start(layout, scores, 30, true);
   const run = (seconds: number) => {
     for (let t = 0; t < seconds; t += 1 / 60) board.step(1 / 60);
   };
   run(3);
-  return { board, layout, log, run, mine: () => board.bodies.filter((b) => b.side === 0) };
+  return { board, layout, log, run, mine: () => board.bodies.filter((b) => b.side === 0), ashes: () => board.bodies.filter((b) => b.mode === "discarded") };
 }
 
 for (const mode of ["lados", "centro"] as const) {
@@ -190,3 +193,130 @@ for (const view of [15, 30] as const)
       }
       assert.equal(aloft(plain, -30, 17), null);
     });
+
+/** Adentro del cenicero: ninguna punta pasa la pared ni toca la madera. */
+function within(b: Body, [x, , z]: V3) {
+  const reach = Math.cos(b.pitch) * MATCH_LENGTH * 0.5;
+  for (const end of [-1, 1]) assert.ok(Math.hypot(b.pos[0] + Math.cos(b.yaw) * reach * end - x, b.pos[2] - Math.sin(b.yaw) * reach * end - z) < 2.75);
+  assert.ok(b.pos[1] - Math.abs(Math.sin(b.pitch)) * MATCH_LENGTH * 0.5 > 0.4);
+}
+
+for (const [view, mode] of [[15, "lados"], [30, "centro"]] as const)
+  test(`al deshacer el fósforo cae en el cenicero, y al rehacer sale de ahí (tablero de ${view}, cajas: ${mode})`, () => {
+    const { board, layout, log, run, mine, ashes } = table(view, mode, [7, 3]);
+    const gone = mine().find((b) => b.index === 6)!;
+    board.sync([6, 3], 30, { toss: true });
+    let high = 0;
+    for (let t = 0; t < 2; t += 1 / 60) {
+      board.step(1 / 60);
+      const near = Math.hypot(gone.pos[0] - layout.ashtray.x, gone.pos[2] - layout.ashtray.z);
+      // Pasa por encima del borde, no a través.
+      if (gone.mode === "tossed" && near < 3.3 && near > 1.2) assert.ok(gone.pos[1] > ASHTRAY.height, `a ${near} del medio va a ${gone.pos[1]}`);
+      high = Math.max(high, gone.pos[1]);
+    }
+    assert.ok(high < 6);
+    assert.deepEqual(ashes(), [gone]);
+    assert.ok(log.includes("vidrio"));
+    within(gone, board.tray.pos);
+
+    board.sync([7, 3], 30, { recover: true });
+    assert.equal(mine().find((b) => b.index === 6), gone);
+    run(2.5);
+    const slot = layout.slots[0][6];
+    assert.deepEqual([gone.mode, gone.pos[0], gone.pos[2]], ["rest", slot.x, slot.z]);
+    assert.equal(board.bodies.length, 10);
+  });
+
+test("el cenicero junta diez fósforos; cada uno queda adentro, y se mueven con él", () => {
+  const { board, run, ashes } = table(30, "lados", [14, 14]);
+  for (let n = 13; n >= 0; n--) {
+    board.sync([n, 14], 30, { toss: true });
+    run(0.2);
+  }
+  run(3);
+  assert.equal(ashes().length, 10);
+  assert.equal(board.bodies.length, 24);
+  for (const b of ashes()) within(b, board.tray.pos);
+  const before = ashes().map((b) => b.pos[0]);
+  board.tray = { pos: [board.tray.pos[0] - 5, 2, board.tray.pos[2]], yaw: { value: 0 } };
+  run(1 / 60);
+  ashes().forEach((b, i) => assert.ok(Math.abs(b.pos[0] - before[i] + 5) < 1e-6 && b.pos[1] > 2.4));
+  // Al irse de la partida se vacía: en la recepción quedan sólo los sueltos.
+  board.lobby(false);
+  run(4);
+  assert.deepEqual(ashes(), []);
+  assert.ok(board.bodies.every((b) => b.mode === "rest" && b.pos[1] < 1));
+});
+
+test("deshacer un cambio de lado lo cruza la mesa, sin pasar por el cenicero", () => {
+  const { board, run, mine, ashes } = table(15, "lados", [5, 4]);
+  const moved = mine().find((b) => b.index === 4)!;
+  board.sync([4, 5], 30, { toss: true });
+  run(2.5);
+  assert.equal(moved.side, 1);
+  assert.equal(moved.mode, "rest");
+  assert.deepEqual(ashes(), []);
+  assert.equal(board.bodies.length, 9);
+});
+
+test("deshacer el 15 con las malas ya quemadas: vuelven, y el último cae entero", () => {
+  const { board, log, run, mine, ashes } = table(15, "lados", [14, 2]);
+  board.sync([15, 2], 30);
+  run(12);
+  assert.equal(mine().length, 0);
+  board.sync([14, 2], 30, { toss: true });
+  run(4);
+  assert.equal(mine().length, 14);
+  assert.ok(mine().every((b) => b.mode === "rest" && b.burn < 0.01 && b.ash < 0.01));
+  assert.equal(ashes().length, 1);
+  assert.ok(ashes()[0].ash < 0.01);
+  assert.equal(log.filter((l) => l === "vidrio").length > 0, true);
+  // Rehacerlo cierra las malas otra vez.
+  board.sync([15, 2], 30, { recover: true });
+  run(14);
+  assert.equal(mine().length, 0);
+  assert.equal(ashes().length, 0);
+});
+
+test("deshacer y rehacer rápido no pierde ni repite fósforos", () => {
+  const { board, run, mine, ashes } = table(15, "lados", [9, 9]);
+  const all = new Set(board.bodies);
+  for (let i = 0; i < 12; i++) {
+    board.sync([8, 9], 30, { toss: true });
+    run(0.05 + (i % 4) * 0.13);
+    board.sync([9, 9], 30, { recover: true });
+    run(0.05 + (i % 3) * 0.17);
+  }
+  run(3);
+  assert.equal(mine().length, 9);
+  assert.equal(ashes().length, 0);
+  assert.ok(board.bodies.every((b) => all.has(b) && b.mode === "rest"));
+});
+
+for (const narrow of [false, true])
+  for (const view of [15, 30] as const)
+    for (const mode of ["lados", "centro"] as const)
+      test(`el cenicero no pisa nada (${narrow ? "teléfono" : "mesa"}, ${view}, ${mode})`, () => {
+        for (const props of narrow ? [false] : [false, true]) {
+          const layout = createLayout(view, mode, narrow, undefined, props);
+          const { x, z } = layout.ashtray;
+          const r = ASHTRAY.radius;
+          const clear = ({ x0, x1, z0, z1 }: { x0: number; x1: number; z0: number; z1: number }) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1)) > r;
+          for (const rect of busy(layout)) assert.ok(clear(rect), JSON.stringify(rect));
+          for (const s of layout.slots.flat()) assert.ok(Math.hypot(s.x - x, s.z - z) > r + 1.2);
+          assert.ok(z + r <= layout.area.z1 + 0.01 && x + r <= layout.area.x1 + 0.01);
+        }
+      });
+
+test("deshacer el punto que ganó: vuelve todo entero y el último fósforo cae en el cenicero", () => {
+  const { board, run, mine, ashes } = table(30, "lados", [29, 4]);
+  for (const wait of [0.2, 1.4, 3, 10]) {
+    board.sync([30, 4], 30, { recover: true });
+    run(wait);
+    board.sync([29, 4], 30, { toss: true });
+    run(5);
+    assert.equal(mine().length, 29);
+    assert.equal(ashes().length, 1);
+    assert.ok([...mine(), ...ashes()].every((b) => b.burn < 0.01 && b.ash < 0.01), `a los ${wait} s`);
+  }
+});

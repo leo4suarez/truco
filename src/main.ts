@@ -10,7 +10,8 @@ import { startPulse } from "./app/pulse.ts";
 import { DEFAULTS, PHONE_DEFAULTS, SettingsStore, type Move } from "./app/settings.ts";
 import { LocalHistoryStore, currentGame, type GameRecord } from "./app/storage.ts";
 import { TableAudio } from "./audio/audio.ts";
-import type { Body } from "./scene/board.ts";
+import { ASHTRAY } from "./scene/ashtray.ts";
+import type { Body, SyncOptions } from "./scene/board.ts";
 import { boardShot, lobbyShot, wallShot, type Shot } from "./scene/camera.ts";
 import { hems, rim, seen, type P } from "./scene/cloth.ts";
 import { TableInput } from "./scene/input.ts";
@@ -28,22 +29,22 @@ import { h, icon } from "./ui/dom.ts";
 import { Editor, type Handle } from "./ui/editor.ts";
 import { historyPanel } from "./ui/history.ts";
 import { HOLD_TO_EDIT, onHold } from "./ui/hold.ts";
+import { Guide, type Mark } from "./ui/guide.ts";
 import { Hud } from "./ui/hud.ts";
 import { looksPanel } from "./ui/looks.ts";
+import type { Frame } from "./ui/place.ts";
 import { RadioPanel } from "./ui/radio.ts";
 import { Reception } from "./ui/reception.ts";
 import { Tag } from "./ui/tag.ts";
 import { Winner, announce, verb } from "./ui/winner.ts";
 
 const PANEL = 392;
-const HINT = "Hacé clic en un lado para anotar, o arrastrá un fósforo desde la caja";
 const HINT_CENTER = "Arrastrá un fósforo de la caja hasta el lado que sumó, o hacé clic en ese lado";
 /** En el menú la cámara queda fija, que la libreta entre justa; el zoom es para la mesa. Con la tapa cerrada mira de más cerca. */
 const MENU_ZOOM = 0.8;
 const CLOSE_UP = 0.9;
 /** Píxeles de CSS por centímetro de hoja. */
 const INK = 56;
-const LEARNED = "truco:aprendido:v1";
 
 /** Adentro del teléfono de `celular.html`: el lugar de esa página para el panel del editor, que así no tapa la escena. */
 const bench = import.meta.env.DEV && self !== top && new URLSearchParams(location.search).has("celular") ? parent.document.querySelector<HTMLElement>("#panel") : null;
@@ -77,6 +78,8 @@ const rearrange = (patch: Partial<Arrangement>) => scene.set(rearranged(scene.va
 let winnerTimer = 0;
 /** Fósforo que la mano acaba de soltar: ocupa el lugar del punto en vez de sacar otro. */
 let adopt: { body: Body; side: Side } | undefined;
+/** El fósforo que se acaba de soltar en el cenicero cae ahí. */
+let binned = false;
 
 // ------------------------------------------------------------------ interfaz
 
@@ -124,7 +127,14 @@ const hud = new Hud({
 });
 const radio = new RadioPanel(settings, () => stage?.wake());
 const tag = new Tag(HOLD_TO_EDIT);
+const guide = new Guide(() => {
+  const [top, side] = [16 + unsafe("arriba"), 16];
+  return { x: side, y: top, width: innerWidth - side * 2, height: innerHeight - top - 16 - unsafe("abajo") };
+});
+let guideTimer = 0;
 const showLooks = (opener: HTMLElement) => {
+  guide.did("estetica");
+  if (!handy()) guide.did("musica");
   // En el teléfono el panel es bajo: abre con los dos equipos cerrados, para que se vea todo lo que hay.
   if (PHONE || upright()) looks.fold();
   drawer.show(LOOKS, looks.el, opener, true);
@@ -165,7 +175,7 @@ const editor = new Editor(scene, {
 });
 // Abierta desde el ícono, arriba queda la banda de la hora, del color de la página: la escena se funde con ella.
 if (bench || matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone) document.body.append(h("div", { class: "orilla" }));
-document.body.append(reception.el, lobbyBar, hud.el, winner.el, radio.el, tag.el, drawer.el, editor.el);
+document.body.append(reception.el, lobbyBar, hud.el, winner.el, guide.el, radio.el, tag.el, drawer.el, editor.el);
 
 const paintToggles = () => {
   musicButton.setAttribute("aria-pressed", String(settings.value.music));
@@ -191,14 +201,14 @@ function begin(next: Game): void {
   if (saved && saved.id !== next.data.id && saved.moves.length) void history.save(record(new Game(saved)));
   game = next;
   currentGame.save(game.data);
-  game.onChange(({ before, after, enteredBuenas, winner: won }) => {
+  game.onChange(({ kind, before, after, enteredBuenas, winner: won }) => {
     if (!game) return;
     currentGame.save(game.data);
     window.clearTimeout(winnerTimer);
     takeDown();
-    paint({ adopt });
+    paint({ adopt, toss: kind === "undo" || binned, recover: kind === "undo" || kind === "redo" });
     adopt = undefined;
-    if (localStorage.getItem(LEARNED) === null && after[0] + after[1] > before[0] + before[1]) localStorage.setItem(LEARNED, "1");
+    if (after[0] + after[1] > before[0] + before[1]) guide.did("sumar", 1100);
     if (after[0] + after[1] > 0) hud.hint(null);
     const [a, b] = game.data.teams;
     const tally = `${a.name} ${standing(after[0], game.target)}, ${b.name} ${standing(after[1], game.target)}`;
@@ -233,19 +243,19 @@ function begin(next: Game): void {
   frame(reduced.matches ? 0.3 : 0.9);
   if (input) input.enabled = true;
   input?.refresh();
-  const fresh = game.scores[0] + game.scores[1] === 0;
-  hud.hint(fresh && localStorage.getItem(LEARNED) === null ? (settings.value.boxMode === "centro" ? HINT_CENTER : HINT) : null);
+  hud.hint(null);
+  explain();
   if (game.winner !== undefined) winnerTimer = window.setTimeout(() => void celebrate(game!.winner!), 1900);
   (document.activeElement as HTMLElement | null)?.blur();
 }
 
 /** Pasa el estado de la partida a la mesa y a la barra. */
-function paint(options: { adopt?: { body: Body; side: Side }; arriving?: boolean } = {}): void {
+function paint({ arriving, ...options }: SyncOptions & { arriving?: boolean } = {}): void {
   if (!game) return;
   hud.update(game);
   if (!stage) return;
   const scores = game.scores;
-  if (!options.arriving) stage.board.sync(scores, game.target, { adopt: options.adopt });
+  if (!arriving) stage.board.sync(scores, game.target, options);
   for (const side of [0, 1] as const) {
     stage.ribbons[side].set(game.data.teams[side].name, nameSpot(side));
     stage.ribbons[side].unroll.target = 1;
@@ -260,7 +270,53 @@ function paint(options: { adopt?: { body: Body; side: Side }; arriving?: boolean
 
 function undo(): void {
   input?.cancel();
+  // Que se vea caer antes de seguir con la guía.
+  guide.did("deshacer", game?.canUndo ? 1500 : 0);
   game?.undo();
+}
+
+/** Las marcas de la primera partida, en orden de importancia. Acostado, el teléfono tiene botones en vez de cosas. */
+function marks(): Mark[] {
+  const button = (el: HTMLElement) => () => el.getBoundingClientRect() as Frame;
+  const thing = (i: number, tall: number) => () => {
+    if (!stage || !homes()[i]) return null;
+    const { x, z } = stage.things[i];
+    const { x: dx, z: dz, hx, hz } = foot(i, (settings.value.moved[tablePlace()] ?? [])[i]?.[2] ?? 0);
+    return around(stage, corners([x.value + dx, 0, z.value + dz], [0, 0, 0, 1], [-hx, 0, -hz], [hx, tall, hz]));
+  };
+  const real = handy();
+  const columns = () => {
+    if (!stage) return null;
+    const { names, slots, area, ashtray } = layout;
+    const [left, right] = [names[0].x - 6 * names[0].scale, names[1].x + 6 * names[1].scale];
+    // Dos cuadrados; acostado, uno: abajo tiene que entrar el cartel.
+    const [top, bottom] = [names[0].z - 2.2 * names[0].scale, Math.min(slots[0][real ? 9 : 4].z + 2.8, ashtray.z - ASHTRAY.radius - 1)];
+    return around(stage, [Math.max(left, area.x0), Math.min(right, area.x1)].flatMap((x) => [top, bottom].map((z): V3 => [x, 0, z])));
+  };
+  return [
+    { id: "sumar", title: "Anotá un punto", text: "Tocá el lado del equipo que lo ganó. El fósforo se agrega en el momento.", at: columns },
+    { id: "deshacer", title: "Deshacé un punto", text: "Si te equivocaste, tocá el cenicero: el último fósforo cae adentro.", at: thing(5, ASHTRAY.height) },
+    real
+      ? { id: "estetica", title: "Cambiá la estética", text: "Tocá la caja de fósforos para elegir la mesa, el mantel y los fósforos de cada equipo.", at: thing(layout.boxMode === "centro" ? 2 : 0, stage!.board.boxes.all[0].size.height) }
+      : { id: "estetica", title: "Cambiá la estética", text: "Tocá Estética para elegir la mesa, el mantel y los fósforos de cada equipo.", at: button(hud.looks) },
+    real
+      ? { id: "salir", title: "Salí de la partida", text: "Tocá el mazo para volver al inicio. Lo anotado queda guardado para seguir después.", at: thing(4, CARD.pile) }
+      : { id: "salir", title: "Salí de la partida", text: "Tocá Salir para volver al inicio. Lo anotado queda guardado para seguir después.", at: button(hud.exit) },
+    real
+      ? { id: "musica", title: "Prendé o apagá la música", text: "Tocá la radio: ahí se prende, se apaga y se le cambia el volumen.", at: thing(3, RADIO.height) }
+      : { id: "musica", title: "Prendé o apagá la música", text: "Está adentro de Estética, junto con el volumen.", at: button(hud.looks) },
+  ];
+}
+
+/** Cuando la cámara ya llegó a la mesa. */
+function explain(): void {
+  window.clearTimeout(guideTimer);
+  if (!stage || !game || game.winner !== undefined) return;
+  guideTimer = window.setTimeout(() => {
+    if (!game || game.winner !== undefined) return;
+    guide.start(marks());
+    guide.aside(drawer.open || editor.open);
+  }, reduced.matches ? 500 : 1300);
 }
 
 async function celebrate(won: Side): Promise<void> {
@@ -277,6 +333,7 @@ async function celebrate(won: Side): Promise<void> {
     if (!(await stage.win({ names: [a.name, b.name], scores: game.scores, winner: won, verb: verb(data, won), series: played.length > 1 ? series : null, date }, here))) return;
   }
   winner.show(data, won, game.scores, series);
+  guide.close();
   drawer.close();
   radio.close();
   hud.hint(null);
@@ -301,6 +358,8 @@ function rematch(): void {
 
 function leave(): void {
   window.clearTimeout(winnerTimer);
+  window.clearTimeout(guideTimer);
+  guide.close("salir");
   input?.cancel();
   takeDown();
   drawer.close();
@@ -536,7 +595,9 @@ function ribbonHandles(on: Stage): Handle[] {
 /** Lo que hay sobre la mesa en plena partida, para nombrar a qué apunta un comentario. */
 function tableLandmarks(): Landmark[] {
   const sides = ["izquierda", "derecha"] as const;
-  return ([0, 1] as const).flatMap((side): Landmark[] => {
+  const { cenicero } = stage!.props.all;
+  const tray: Landmark = { label: "el cenicero", at: [cenicero.x.value, 0.8, cenicero.z.value], half: [3.4, 3.2] };
+  return [tray, ...([0, 1] as const).flatMap((side): Landmark[] => {
     const { x, z, scale } = nameSpot(side);
     const state = layout.states[side];
     const column = layout.slots[side];
@@ -550,7 +611,7 @@ function tableLandmarks(): Landmark[] {
       { label: `los fósforos de la ${sides[side]}`, at: [layout.names[side].x, 0, (top + bottom) / 2], half: [3, (bottom - top) / 2 + 1] },
       { label: layout.boxMode === "centro" ? "la caja del medio" : `la caja de la ${sides[side]}`, at: [box[0], 1, box[2]], half: layout.boxMode === "centro" ? [5.6, 3] : [3.6, 2] },
     ];
-  });
+  })];
 }
 
 /** Lo que hay sobre la mesa del menú. */
@@ -608,6 +669,7 @@ function frame(response: number): void {
   document.body.toggleAttribute("data-parado", upright());
   document.body.toggleAttribute("data-looks", dressing);
   audio.scene(!game, handy());
+  guide.aside(drawer.open || editor.open);
   if (!wide && !(game && layout.radio)) radio.close();
   const { board, props } = stage;
   if (!game) {
@@ -725,10 +787,11 @@ let roof: ReturnType<typeof aloft> = null;
 /** Lo que el teléfono tapa con su marco de ese lado, en píxeles. */
 const unsafe = (side: "arriba" | "abajo") => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--${side}`)) || 0;
 /** Dónde va en la partida cada una de `stage.things` si nadie la movió, y lo que ocupa girada así. */
-const homes = (): readonly (Spot | null)[] => [...layout.boxes, roof?.radio ?? layout.radio, roof?.deck ?? layout.deck];
+const homes = (): readonly (Spot | null)[] => [...layout.boxes, roof?.radio ?? layout.radio, roof?.deck ?? layout.deck, layout.ashtray];
 function foot(i: number, turn: number): ReturnType<typeof footprint> {
   if (i < 3) return footprint({ ...layout.boxes[i], yaw: layout.boxes[i].yaw + turn }, stage!.board.boxes.all[i].size);
-  const [length, width] = i === 3 ? [RADIO.width, RADIO.depth] : [CARD.width, CARD.height];
+  const [length, width] = i === 3 ? [RADIO.width, RADIO.depth] : i === 4 ? [CARD.width, CARD.height] : [2 * ASHTRAY.radius, 2 * ASHTRAY.radius];
+  if (i === 5) turn = -homes()[i]!.yaw;
   return shade(homes()[i]!.yaw + turn, length, width);
 }
 
@@ -741,7 +804,7 @@ function arranged(moves: readonly Move[], last = -1): Move[] {
     const [cx, cz] = [home.x + all[i][0] + x, home.z + all[i][1] + z];
     return { x0: cx - hx - 0.4, x1: cx + hx + 0.4, z0: cz - hz - 0.4, z1: cz + hz + 0.4 };
   };
-  const used = [...stage!.board.active, 3, 4].filter((i) => at[i]);
+  const used = [...stage!.board.active, 3, 4, 5].filter((i) => at[i]);
   const fixed = busy(layout);
   for (const i of [...used.filter((i) => i !== last), ...used.filter((i) => i === last)]) {
     const [dx, dz, turn] = all[i];
@@ -754,14 +817,14 @@ function arranged(moves: readonly Move[], last = -1): Move[] {
   return all;
 }
 
-/** Pone las cajas, la radio y el mazo donde se los dejó. */
+/** Pone las cajas, la radio, el mazo y el cenicero donde se los dejó. */
 function placeThings(response: number): void {
   const { board, props } = stage!;
   const moves = arranged(settings.value.moved[tablePlace()] ?? []);
   const put = (home: Spot | null, [dx, dz, turn]: Move): Spot | undefined => home ? { ...home, x: home.x + dx, z: home.z + dz, yaw: home.yaw + turn } : undefined;
   board.boxes.move(moves.slice(0, 3));
-  const [, , , radio, deck] = homes();
-  props.arrange({ radio: put(radio, moves[3]), mazo: put(deck, moves[4]) }, 0, response);
+  const [, , , radio, deck, ashtray] = homes();
+  props.arrange({ radio: put(radio, moves[3]), mazo: put(deck, moves[4]), cenicero: put(ashtray, moves[5]) }, 0, response);
 }
 
 /** Se apoyó algo: se guarda el lugar libre más cercano a donde se lo soltó. */
@@ -798,6 +861,7 @@ addEventListener("resize", () => {
   stage?.setWall(look());
   editor.fit();
   frame(0.25);
+  if (guide.open) guide.retell(marks());
 });
 
 // ------------------------------------------------------------------ estética y teclado
@@ -872,10 +936,12 @@ async function setUpTable(): Promise<void> {
     drawn: () => {
       editor.place();
       dressScene();
+      guide.place();
     },
     impact: (force, x) => audio.impact(force, x),
     take: (x) => audio.take(x),
     back: (x) => audio.back(x),
+    clink: (force, x) => audio.clink(force, x),
     ignite: () => audio.strike(),
     burned: () => paint(),
   });
@@ -890,7 +956,11 @@ async function setUpTable(): Promise<void> {
       if (!game?.add(side) && body) stage!.board.returnHeld(body);
       adopt = undefined;
     },
-    remove: (side) => void game?.remove(side),
+    remove: (side, tray = false) => {
+      binned = tray;
+      game?.remove(side);
+      binned = false;
+    },
     transfer: (from, body) => {
       adopt = { body, side: from === 0 ? 1 : 0 };
       if (!game?.transfer(from)) stage!.board.returnHeld(body);
@@ -936,6 +1006,7 @@ async function setUpTable(): Promise<void> {
     stage.lobby.target = 0;
     input.enabled = true;
     paint({ arriving: true });
+    explain();
   }
   if (!game && !reduced.matches) {
     // Entra acercándose a la libreta.
@@ -955,12 +1026,14 @@ radio.onRadio = ({ target, clientX, clientY }) => {
   return stage.props.at(stage.camera.eye, dir)?.id === "radio";
 };
 
-/** La radio abre sus perillas; el mazo se levanta de la mesa. */
+/** La radio abre sus perillas; con el mazo se levanta de la mesa; al cenicero va el último fósforo. */
 function useProp(id: PropId): void {
   if (id === "radio") {
+    guide.did("musica");
     audio.knob(stage!.props.all.radio.x.value);
     radio.toggle(game ? hud.music : musicButton);
   } else if (id === "mazo") leave();
+  else if (id === "cenicero") undo();
 }
 
 /** Lo que va escrito encima de la escena, cada vez que ella se mueve: la hoja, los nombres y las perillas. */
@@ -975,7 +1048,7 @@ function dressScene(): void {
     const clip = hidden > 0.01 ? `inset(${((100 * hidden) / PAGE.height).toFixed(2)}% 0 0)` : "";
     if (clip !== page.style.clipPath) page.style.clipPath = clip;
   }
-  tag.place(radio.open || editor.open ? null : input.pointed?.name ?? null, input.pointed ? stage.project(input.pointed.at) : [0, 0], input.waiting);
+  tag.place(radio.open || editor.open || guide.showing ? null : input.pointed?.name ?? null, input.pointed ? stage.project(input.pointed.at) : [0, 0], input.waiting);
   if (radio.open) radio.place(stage.project(stage.props.above("radio")), stage.project(stage.props.foot)[1], drawer.open ? innerWidth - PANEL : innerWidth);
 }
 
