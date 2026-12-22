@@ -13,12 +13,12 @@ test("sin nada guardado arranca con los valores de fábrica", () => {
   assert.equal(value.grain, 0.2);
 });
 
-test("en el teléfono cambian de fábrica sólo el zoom y el grano, y lo elegido manda", () => {
+test("en el teléfono cambian de fábrica sólo el tablero, el zoom y el grano, y lo elegido manda", () => {
   const { value } = new SettingsStore(PHONE_DEFAULTS);
-  assert.deepEqual(value, { ...DEFAULTS, zoom: 1.15, grain: 0.1 });
-  saved.set("truco:estetica:v2", JSON.stringify({ zoom: 0.92 }));
-  const { zoom, grain } = new SettingsStore(PHONE_DEFAULTS).value;
-  assert.deepEqual([zoom, grain], [0.92, 0.1]);
+  assert.deepEqual(value, { ...DEFAULTS, view: 30, zoom: 1.15, grain: 0.1 });
+  saved.set("truco:estetica:v2", JSON.stringify({ zoom: 0.92, view: 15 }));
+  const { zoom, grain, view } = new SettingsStore(PHONE_DEFAULTS).value;
+  assert.deepEqual([zoom, grain, view], [0.92, 0.1, 15]);
 });
 
 test("la caja y los fósforos de antes pasan a los dos equipos", () => {

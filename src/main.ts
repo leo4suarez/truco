@@ -124,7 +124,11 @@ const hud = new Hud({
 });
 const radio = new RadioPanel(settings, () => stage?.wake());
 const tag = new Tag(HOLD_TO_EDIT);
-const showLooks = (opener: HTMLElement) => drawer.show(LOOKS, looks.el, opener, true);
+const showLooks = (opener: HTMLElement) => {
+  // En el teléfono el panel es bajo: abre con los dos equipos cerrados, para que se vea todo lo que hay.
+  if (PHONE || upright()) looks.fold();
+  drawer.show(LOOKS, looks.el, opener, true);
+};
 const showHistory = (opener: HTMLElement) => void historyPanel(history).then((panel) => drawer.show("Historial", panel, opener));
 const winner = new Winner({ rematch: () => rematch(), leave: () => leave(), undo: () => undo() });
 

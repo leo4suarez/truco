@@ -121,6 +121,8 @@ export interface Looks {
   names(names: readonly [string, string]): void;
   /** Abre el desplegable de ese equipo. */
   dress(side: Side): void;
+  /** Cierra los dos. */
+  fold(): void;
 }
 
 /** Todo cambia en el momento sobre la mesa que se ve al lado. */
@@ -199,6 +201,7 @@ export function looksPanel(settings: SettingsStore, hooks: Hooks): Looks {
       hooks.front(side);
       kits[side].el.scrollIntoView({ block: "start" });
     },
+    fold: () => kits.forEach((kit) => (kit.el.open = false)),
     names: (names) => names.forEach((name, i) => kits[i].name(name)),
     paintWood: async (stage) => {
       for (const id of keys(TABLES)) {
