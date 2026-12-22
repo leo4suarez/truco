@@ -2,6 +2,7 @@
 // y deja ver el reverso dorado. Se reconstruye en la CPU mientras se desenrolla.
 
 import type { Gpu, Texture } from "vgpu";
+import { BACK, FIRST, HIGH, MARGIN, MAX_HALF, SECOND, UNDER, bandLift, halfFor } from "./band.ts";
 import { buildMips, mippedTexture, upload } from "./gpu.ts";
 import type { NameSpot } from "./layout.ts";
 import { Spring, add, clamp, cross, lerp, normalize, scale, sub, type V3 } from "./math.ts";
@@ -13,7 +14,6 @@ export const BAND = 2.7;
 export const TEXT_SPAN = 16;
 const TEXTURE = [2560, 432] as const;
 const RADIUS = 11.5;
-const MAX_HALF = 5.9;
 
 const MAIN = 26;
 const FOLD = 7;
@@ -106,14 +106,14 @@ export class Ribbon {
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = "#fff";
     const text = name.toLocaleUpperCase("es-AR");
-    const width = fitCaps(ctx, text, h * 0.41, (MAX_HALF * 2 - 1.3) * unit);
+    const width = fitCaps(ctx, text, h * 0.41, (MAX_HALF - MARGIN) * 2 * unit);
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
     ctx.fillText(text, w / 2 + parseFloat(ctx.letterSpacing) / 2, h * 0.705);
     ctx.letterSpacing = "0px";
     upload(this.gpu, this.#canvas, this.texture);
     buildMips(this.gpu, this.texture);
-    return clamp(width / unit / 2 + 0.65, 2.7, MAX_HALF);
+    return halfFor(width / unit);
   }
 
   #build(): void {
@@ -134,10 +134,9 @@ export class Ribbon {
         outs.push(out);
         lengths.push(length);
       };
-      const HIGH = 0.98;
       for (let i = 0; i <= MAIN; i++) {
         const a = (end * i) / MAIN;
-        const lift = 0.3 + (HIGH - 0.3) * (i / MAIN) ** 3 + 0.05 * (1 - Math.cos(a * 11));
+        const lift = bandLift(i / MAIN, half) + 0.05 * (1 - Math.cos(a * 11));
         push([side * RADIUS * Math.sin(a), i === MAIN ? HIGH : lift, RADIUS * (1 - Math.cos(a))], [side * Math.sin(a), 0, -Math.cos(a)], RADIUS * a);
       }
       const tip = points[MAIN];
@@ -145,15 +144,13 @@ export class Ribbon {
       const along: V3 = [side * Math.cos(end), 0, Math.sin(end)];
       const from = (forward: number, y: number, down: number): V3 => add([tip[0], y, tip[2]], add(scale(along, forward), scale(out, -down)));
       const shift = BAND * 0.4;
-      const back = 1.05;
-      const [r1, r2] = [0.2, 0.17];
+      const [back, r1, r2, under] = [BACK, FIRST, SECOND, UNDER];
       let length = half;
       for (let i = 1; i <= FOLD; i++) {
         const t = (i / FOLD) * Math.PI;
         push(from(Math.sin(t) * r1, HIGH - r1 * (1 - Math.cos(t)), shift * 0.12 * (i / FOLD)), out, length + r1 * t);
       }
       length += r1 * Math.PI;
-      const under = HIGH - r1 * 2;
       for (let i = 1; i <= MIDDLE; i++) {
         const t = i / MIDDLE;
         push(from(-back * t, under, shift * lerp(0.12, 0.9, t)), out, length + back * t);

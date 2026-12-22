@@ -7,7 +7,7 @@ Anotador para dos equipos, con fósforos sobre una mesa de bar en 3D. WebGPU con
 npm install
 npm run dev      # http://127.0.0.1:5350
 npm run celular  # la misma mesa para el teléfono, por la red de casa
-npm test         # reglas, partida, historial, mesa, escena, tapa, ajustes y sonidos
+npm test         # reglas, partida, historial, mesa, escena, tapa, listón, ajustes y sonidos
 npm run build    # deja el sitio en dist/
 ```
 
