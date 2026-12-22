@@ -1,0 +1,283 @@
+import { hash21, vnoise, fibers } from "./noise.wgsl";
+import { pores_at } from "./wood.wgsl";
+import { Scene, Surface, sun_shadow, shade } from "./scene.wgsl";
+
+struct Table {
+  size: vec4f,            // medio ancho, medio fondo, cambio de mesa, 1 si el cambio es sin deslizar
+  states: array<vec4f, 2>, // franja de cada tanto (x0, z0, ancho, alto)
+  state_ink: vec4f,       // opacidad y avance del cambio, por lado
+  lines: array<vec4f, 3>, // líneas de tiza (x0, z0, x1, z1)
+  line_alpha: vec4f,
+  ghosts: array<vec4f, 2>, // dónde caerá el próximo fósforo (x, z, giro, opacidad)
+  hover: vec4f,           // luz sobre cada mitad, largo y grueso del fósforo
+  kinds: vec4f,           // mesa de ahora, la que entra (0 nogal, 1 tablones, 2 mantel, 3 paño), y si hay mantel a los costados
+  hems: array<vec4f, 3>,  // borde de cada tela: hacia adentro (x, z), distancia y semilla
+  slides: vec4f,          // cuánto se corrió cada tela a lo largo de su borde
+  ruffles: vec4f,         // cuánto se arruga cada una mientras la arrastran
+}
+
+@group(0) @binding(0) var<uniform> scene: Scene;
+@group(0) @binding(1) var<uniform> board: Table;
+@group(0) @binding(2) var shadow_map: texture_depth_2d;
+@group(0) @binding(3) var shadow_cmp: sampler_comparison;
+@group(0) @binding(4) var contact_map: texture_2d<f32>;
+@group(0) @binding(5) var smp: sampler;
+@group(0) @binding(6) var grain_smp: sampler;
+@group(1) @binding(0) var color_a: texture_2d<f32>;
+@group(1) @binding(1) var relief_a: texture_2d<f32>;
+@group(1) @binding(2) var color_b: texture_2d<f32>;
+@group(1) @binding(3) var relief_b: texture_2d<f32>;
+@group(1) @binding(4) var state_a: texture_2d<f32>;
+@group(1) @binding(5) var state_b: texture_2d<f32>;
+@group(1) @binding(6) var cloth_color: texture_2d<f32>;
+@group(1) @binding(7) var cloth_relief: texture_2d<f32>;
+
+// La madera horneada cubre esto; más allá se repite en espejo.
+const BAKED = vec2f(38.0, 25.0);
+
+struct Out {
+  @builtin(position) clip: vec4f,
+  @location(0) world: vec3f,
+  @location(1) n: vec3f,
+}
+
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> Out {
+  var corner = array<vec2f, 6>(vec2f(-1, -1), vec2f(-1, 1), vec2f(1, 1), vec2f(-1, -1), vec2f(1, 1), vec2f(1, -1));
+  let c = corner[i % 6u];
+  let face = i / 6u;
+  let h = board.size.xy;
+  var world = vec3f(c.x * h.x, 0.0, c.y * h.y);
+  var n = vec3f(0.0, 1.0, 0.0);
+  let drop = (c.y * 0.5 + 0.5) * -3.2;
+  if (face == 1u) { world = vec3f(c.x * h.x, drop, h.y); n = vec3f(0.0, 0.0, 1.0); }
+  if (face == 2u) { world = vec3f(-h.x, drop, c.x * h.y); n = vec3f(-1.0, 0.0, 0.0); }
+  if (face == 3u) { world = vec3f(h.x, drop, c.x * h.y); n = vec3f(1.0, 0.0, 0.0); }
+  var out: Out;
+  out.clip = scene.view_proj * vec4f(world, 1.0);
+  out.world = world;
+  out.n = n;
+  return out;
+}
+
+fn segment(p: vec2f, a: vec2f, b: vec2f) -> vec2f {
+  let ab = b - a;
+  let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);
+  return vec2f(length(p - a - ab * t), t * length(ab));
+}
+
+/** Lo que la fibra le deja agarrar a la tiza en cada punto. */
+fn tooth_at(p: vec2f) -> f32 {
+  return 0.6 * vnoise(p * vec2f(9.0, 21.0)) + 0.4 * vnoise(p * vec2f(26.0, 44.0) + 7.0);
+}
+
+/** Pliegues de una tela corrida: nacen en el borde y se pierden hacia adentro. */
+fn folds(q: vec2f) -> f32 {
+  return 0.62 * vnoise(vec2f(q.x * 0.17, q.y * 0.045)) + 0.26 * vnoise(vec2f(q.x * 0.43 + 9.0, q.y * 0.11)) + 0.12 * vnoise(q * vec2f(0.9, 0.5) + 40.0);
+}
+
+/** Qué tan adentro de la tela está el punto. El borde ondula con los pliegues. */
+fn inside(p: vec2f, hem: vec4f, slide: f32) -> vec2f {
+  let along = dot(p, vec2f(-hem.y, hem.x)) - slide + hem.w * 37.0;
+  let wave = 0.9 * (vnoise(vec2f(along * 0.13, hem.w)) - 0.5) + 0.3 * (vnoise(vec2f(along * 0.41, hem.w + 5.0)) - 0.5);
+  return vec2f(along, dot(p, hem.xy) - hem.z + wave);
+}
+
+@fragment fn fs_main(in: Out) -> @location(0) vec4f {
+  let p = in.world.xz;
+  let h = board.size.xy;
+  // En los cantos se repite la veta del borde.
+  let on_top = in.n.y > 0.5;
+  var plane = p;
+  if (!on_top) { plane = vec2f(p.x + in.world.y * 0.2, p.y + in.world.y * 0.9); }
+  let uv = plane / (BAKED * 2.0) + 0.5;
+  let k = board.size.z;
+
+  var color = textureSample(color_a, grain_smp, uv);
+  var relief = textureSample(relief_a, grain_smp, uv);
+  var swap = 0.0;
+  var color2 = color;
+  var relief2 = relief;
+  // La otra mesa sólo hace falta mientras se cambia.
+  if (k > 0.0) {
+    color2 = textureSample(color_b, grain_smp, uv);
+    relief2 = textureSample(relief_b, grain_smp, uv);
+    let dissolve = smoothstep(k * 1.4 - 0.4, k * 1.4, relief2.z * 0.35 + vnoise(p * 0.45) * 0.65);
+    swap = select(1.0 - dissolve, k, k >= 1.0);
+  }
+  // Las telas no se funden: se tienden desde la derecha, y para sacarlas se tira de ellas para el mismo lado.
+  var laid = 0.0;
+  if (k > 0.0 && k < 1.0 && board.size.w < 0.5 && max(board.kinds.x, board.kinds.y) > 1.5) {
+    let lay = board.kinds.y > 1.5;
+    let front = mix(46.0, -46.0, select(1.0 - k, k, lay)) + 1.6 * (vnoise(vec2f(p.y * 0.16, k * 3.0)) - 0.5) + p.y * 0.12;
+    let cover = smoothstep(-0.05, 0.05, p.x - front);
+    swap = select(1.0 - cover, cover, lay);
+    laid = (1.0 - cover) * exp(-max(front - p.x, 0.0) * 1.6);
+  }
+  let kind = select(board.kinds.x, board.kinds.y, swap > 0.5);
+  let woody = select(0.0, 1.0, kind < 1.5);
+  color = mix(color, color2, swap);
+  relief = mix(relief, relief2, swap);
+
+  // El mantel corrido: de abajo hacia arriba, cada tela tapa y hace sombra a lo que tiene debajo.
+  var draped = 0.0;
+  var shaded = 1.0;
+  var q = vec2f(0.0);
+  var hem = board.hems[0];
+  var ruffle = 0.0;
+  let gx = dpdx(p);
+  let gy = dpdy(p);
+  if (board.kinds.z > 0.5) {
+    let toward = scene.light.xz / scene.light.y * 0.34;
+    for (var i = 0; i < 3; i++) {
+      let edge = board.hems[i];
+      // Lejos del borde no hay onda ni sombra que calcular.
+      let deep = dot(p, edge.xy) - edge.z;
+      if (deep < -3.0) { continue; }
+      let at = inside(p, edge, board.slides[i]);
+      if (deep > 1.5) {
+        shaded = 1.0;
+        draped = 1.0;
+      } else {
+        let cover = smoothstep(-0.03, 0.03, at.y);
+        let dim = smoothstep(-0.22, 0.16, inside(p + toward, edge, board.slides[i]).y);
+        let under = 1.0 - max(0.55 * dim, 0.42 * exp(min(at.y, 0.0) * 3.2));
+        shaded = mix(shaded * under, 1.0, cover);
+        draped = max(draped, cover);
+      }
+      if (at.y > -0.03) { q = at; hem = edge; ruffle = board.ruffles[i]; }
+    }
+  }
+
+  var albedo = pow(color.rgb, vec3f(2.2));
+  var rough = color.a;
+  // Fibra fina calculada en el momento: la madera no se ve borrosa de cerca.
+  let dist = length(scene.eye.xyz - in.world);
+  let close = (1.0 - smoothstep(30.0, 75.0, dist)) * woody;
+  var micro = 0.0;
+  var dash = 0.0;
+  if (close > 0.0 && draped < 1.0) {
+    micro = fibers(vec2f(plane.x * 6.5, plane.y * 62.0), 3) - 0.5;
+    let some = smoothstep(0.25, 0.7, vnoise(plane * vec2f(0.6, 2.1)));
+    if (some > 0.0) { dash = pores_at(plane + 40.0, vec2f(0.42, 0.034), 0.42) * some; }
+  }
+  albedo *= 1.0 + close * (0.26 * micro - 0.26 * dash);
+  rough = clamp(rough + close * (0.12 * micro + 0.2 * dash), 0.2, 0.97);
+
+  var n = in.n;
+  if (on_top) {
+    let t = (relief.xy * 2.0 - 1.0) + vec2f(0.0, micro * 0.05 * close);
+    n = normalize(vec3f(t.x, 1.0, t.y));
+    // Canto redondeado
+    let edge = h - abs(p);
+    n = normalize(n + vec3f(sign(p.x) * exp(-edge.x * 5.0), 0.0, sign(p.y) * exp(-edge.y * 5.0)) * 0.9);
+    if (woody > 0.0 && min(edge.x, edge.y) < 4.0) { albedo *= 1.0 + 0.7 * exp(-min(edge.x, edge.y) * 3.0) * vnoise(p * vec2f(0.8, 2.0)); }
+  }
+
+  // La mesa de paño tiene su marco de madera lustrada.
+  var frame = 0.0;
+  if (kind > 2.5) {
+    let edge = min(h.x - abs(p.x), h.y - abs(p.y));
+    frame = select(1.0, 1.0 - smoothstep(1.7, 1.74, edge), on_top);
+    var grain = 0.0;
+    if (frame > 0.0) { grain = fibers(vec2f(plane.x * 0.7, plane.y * 9.0), 4); }
+    albedo = mix(albedo * (1.0 - 0.6 * exp(-max(edge - 1.74, 0.0) * 4.0)), mix(vec3f(0.030, 0.0105, 0.005), vec3f(0.150, 0.058, 0.024), grain), frame);
+    rough = mix(rough, 0.34, frame);
+    let bevel = smoothstep(1.45, 1.7, edge);
+    n = normalize(mix(n, normalize(in.n - vec3f(sign(p.x) * step(h.x - abs(p.x), h.y - abs(p.y)), 0.0, sign(p.y) * step(h.y - abs(p.y), h.x - abs(p.x))) * bevel * 0.7), frame));
+  }
+
+  if (draped > 0.0) {
+    let f = folds(q + hem.w * 5.0);
+    let slope = vec2f(folds(q + hem.w * 5.0 + vec2f(0.2, 0.0)) - f, folds(q + hem.w * 5.0 + vec2f(0.0, 0.2)) - f) / 0.2;
+    // La trama va derecha con el borde y se corre con cada pliegue.
+    let weave = q + vec2f((f - 0.5) * (0.9 + 0.5 * ruffle), 0.0);
+    let turn = mat2x2f(vec2f(-hem.y, hem.x), vec2f(hem.x, hem.y));
+    let cloth_uv = weave / (BAKED * 2.0) + 0.5;
+    let ddx = (gx * turn) / (BAKED * 2.0);
+    let ddy = (gy * turn) / (BAKED * 2.0);
+    let dye = textureSampleGrad(cloth_color, grain_smp, cloth_uv, ddx, ddy);
+    let bumps = textureSampleGrad(cloth_relief, grain_smp, cloth_uv, ddx, ddy).xy * 2.0 - 1.0;
+    // Dobladillo: tela doble, con el borde redondeado y su costura.
+    let stitch = (1.0 - smoothstep(0.02, 0.05, abs(q.y - 0.62))) * smoothstep(0.18, 0.3, abs(fract(q.x * 2.4) - 0.5));
+    let ledge = exp(-abs(q.y - 0.74) * 12.0);
+    var fabric = pow(dye.rgb, vec3f(2.2));
+    fabric *= 1.0 - 0.30 * ledge;
+    fabric = mix(fabric, vec3f(0.52, 0.48, 0.42), 0.7 * stitch);
+    let tilt = bumps + slope * (-1.15 - 1.7 * ruffle) + vec2f(0.0, -1.4 * exp(-max(q.y, 0.0) * 9.0) + 0.45 * ledge);
+    let flat_n = vec3f(tilt.x * -hem.y + tilt.y * hem.x, 1.0, tilt.x * hem.x + tilt.y * hem.y);
+    albedo = mix(albedo, fabric, draped);
+    rough = mix(rough, 0.9, draped);
+    if (on_top) { n = normalize(mix(n, normalize(flat_n), draped)); }
+  }
+
+  // Tiza: agarra en lo alto de la fibra y salta los poros.
+  var chalk = 0.0;
+  var ghost = 0.0;
+  if (on_top) {
+    for (var i = 0; i < 2; i++) {
+      let r = board.states[i];
+      let away = abs(p - r.xy - r.zw * 0.5) - r.zw * 0.5;
+      if (max(away.x, away.y) > 0.05) { continue; }
+      // El trazo tiembla un poco: es una mano, no una imprenta.
+      let shake = vec2f(vnoise(p * 7.0), vnoise(p * 7.0 + 30.0)) - 0.5;
+      let q = (p + shake * 0.055 - r.xy) / r.zw;
+      if (all(q > vec2f(0.0)) && all(q < vec2f(1.0))) {
+        var t: vec4f;
+        if (i == 0) { t = textureSampleLevel(state_a, smp, q, 1.2); } else { t = textureSampleLevel(state_b, smp, q, 1.2); }
+        // Se escribe de izquierda a derecha; lo borrado deja una pátina.
+        let tooth = tooth_at(p);
+        let pen = board.state_ink[i * 2 + 1] * 1.5 - 0.25;
+        let written = 1.0 - smoothstep(pen - 0.12, pen + 0.02, q.x + (tooth - 0.5) * 0.12);
+        let ink = max(t.g * written, t.b * mix(1.0, 0.055, written));
+        if (ink <= 0.0) { continue; }
+        // Costado de la tiza: el centro del trazo carga más y los bordes se desgranan.
+        let grain = smoothstep(0.62 - 0.62 * ink, 0.86 - 0.40 * ink, tooth);
+        chalk = max(chalk, ink * mix(0.14, 1.0, grain) * board.state_ink[i * 2]);
+      }
+    }
+    for (var i = 0; i < 3; i++) {
+      let l = board.lines[i];
+      if (board.line_alpha[i] <= 0.0 || segment(p, l.xy, l.zw).x > 0.25) { continue; }
+      let wobble = vec2f(vnoise(vec2f(p.y * 0.35, 3.0)), vnoise(vec2f(p.x * 0.35, 8.0))) * 0.14 - 0.07;
+      let d = segment(p + wobble, l.xy, l.zw);
+      let body = 1.0 - smoothstep(0.03, 0.085, d.x);
+      chalk = max(chalk, body * smoothstep(0.30, 0.55, tooth_at(p)) * 0.62 * board.line_alpha[i]);
+    }
+    for (var i = 0; i < 2; i++) {
+      let g = board.ghosts[i];
+      if (g.w < 0.004) { continue; }
+      let c = cos(g.z);
+      let s = sin(g.z);
+      let rel = p - g.xy;
+      let q = vec2f(rel.x * c - rel.y * s, rel.x * s + rel.y * c);
+      let half = board.hover.z * 0.5 - 0.12;
+      let d = length(vec2f(q.x - clamp(q.x, -half, half), q.y));
+      // La sombra de un fósforo que todavía no está: palito más cabeza, con el borde difuso.
+      let head = length((q - vec2f(half - 0.02, 0.0)) * vec2f(0.8, 1.0)) - 0.21;
+      let body = min(d - board.hover.w * 0.62, head);
+      ghost = max(ghost, (1.0 - smoothstep(-0.10, 0.24, body)) * g.w);
+    }
+  }
+  // Sobre el mantel la tiza no se vería: ahí se escribe con fibra negra.
+  let inked = max(select(0.0, 1.0, kind > 1.5 && kind < 2.5), draped);
+  chalk = mix(chalk, smoothstep(0.03, 0.22, chalk), inked);
+  albedo = mix(albedo, mix(vec3f(0.78, 0.75, 0.68), vec3f(0.012, 0.010, 0.014), inked), chalk * 0.92);
+  rough = mix(rough, 0.95, chalk);
+
+  let contact_uv = (p - scene.contact.xy) / scene.contact.zw;
+  var occlusion = 1.0;
+  if (on_top && all(contact_uv > vec2f(0.0)) && all(contact_uv < vec2f(1.0))) {
+    occlusion = 1.0 - 0.86 * textureSampleLevel(contact_map, smp, contact_uv, 0.0).r;
+  }
+  occlusion *= shaded * (1.0 - 0.5 * laid);
+  let shadow = sun_shadow(scene, shadow_map, shadow_cmp, in.world, in.n, in.clip.xy);
+  let woolly = max(select(0.0, 1.0, kind > 1.5) * (1.0 - frame), draped);
+  let f = Surface(albedo, rough, n, 0.04 * (1.0 - chalk) * (1.0 - 0.8 * woolly), occlusion);
+  var lit = shade(scene, f, in.world, shadow * mix(1.0, occlusion, 0.55));
+  // El pelo del paño y la pelusa de la tela brillan apenas cuando se los mira de costado.
+  lit += lit * woolly * 0.9 * pow(1.0 - max(dot(normalize(scene.eye.xyz - in.world), n), 0.0), 3.0);
+  lit *= 1.0 - 0.74 * ghost;
+  let side = select(board.hover.y, board.hover.x, p.x < 0.0);
+  lit *= 1.0 + side * 0.16 * smoothstep(0.0, 1.2, abs(p.x));
+  return vec4f(lit, dist);
+}

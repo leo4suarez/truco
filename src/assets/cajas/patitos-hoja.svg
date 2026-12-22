@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="320 185 910 480">
+  <defs>
+    <linearGradient id="verde" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4e654"/><stop offset="0.5" stop-color="#e6dd4a"/><stop offset="1" stop-color="#d8d445"/></linearGradient>
+    <path id="hoja" d="M344 460C384 464 414 460 446 442C560 376 632 254 764 224C884 200 1000 208 1062 292C1092 334 1112 384 1132 418C1158 462 1186 508 1206 552C1212 568 1196 578 1184 566C1162 536 1140 508 1112 488C1052 556 960 630 830 634C660 638 520 556 344 460Z"/>
+    <clipPath id="adentro"><use href="#hoja"/></clipPath>
+  </defs>
+  <use href="#hoja" fill="#7a120c" stroke="#7a120c" stroke-width="20" stroke-linejoin="round" transform="translate(-3 7)"/>
+  <use href="#hoja" fill="url(#verde)"/>
+  <g clip-path="url(#adentro)" fill="none" stroke="#fbf3b4">
+    <path d="M344 460C520 556 660 638 830 634C960 630 1052 556 1112 488" stroke-width="34"/>
+    <path d="M446 442C560 376 632 254 764 224C884 200 1000 208 1062 292C1092 334 1112 384 1132 418" stroke-width="26"/>
+    <path d="M1112 470C1150 500 1176 536 1200 572" stroke-width="30"/>
+  </g>
+  <path d="M930 222C1010 226 1052 270 1086 352C1040 318 990 292 940 280C980 262 974 240 930 222Z" fill="#fbf3b4" opacity="0.75"/>
+  <path d="M612 428C700 362 800 330 900 334C1010 340 1090 400 1176 492C1090 424 1010 372 900 364C800 358 706 388 612 428Z" fill="#4a4a12"/>
+</svg>

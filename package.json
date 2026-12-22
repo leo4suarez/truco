@@ -1,0 +1,23 @@
+{
+  "name": "anotador-truco",
+  "private": true,
+  "type": "module",
+  "description": "Anotador de truco con fósforos sobre una mesa 3D (WebGPU con vgpu)",
+  "scripts": {
+    "dev": "vite",
+    "celular": "vite --mode celular",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/cabin": "^5.3.1",
+    "@fontsource/gochi-hand": "^5.3.1",
+    "vgpu": "^0.6.0"
+  },
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  }
+}

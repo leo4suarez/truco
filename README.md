@@ -1,0 +1,128 @@
+# Anotador de truco
+
+Anotador para dos equipos, con fósforos sobre una mesa de bar en 3D. WebGPU con
+[vgpu](https://vgpu.sh), pensado para escritorio.
+
+```bash
+npm install
+npm run dev      # http://127.0.0.1:5350
+npm run celular  # la misma mesa para el teléfono, por la red de casa
+npm test         # reglas, partida, historial, mesa, escena, tapa, ajustes y sonidos
+npm run build    # deja el sitio en dist/
+```
+
+Necesita un navegador con WebGPU (Chrome, Edge o Safari 26 en adelante).
+
+**En el teléfono.** Con `npm run celular`, abrir `http://<IP de la computadora>:5352` (o
+`http://<nombre>.local:5352`) desde la misma wifi: la página de entrada explica cómo seguir. El
+HTTPS lo firma una raíz propia de esta computadora, que se guarda en `.celular/` (fuera de git) y
+sólo vale para direcciones de casa y nombres `.local`. Sin instalar la raíz en el teléfono, Safari
+avisa y hay que aceptar a mano; instalada y con la confianza activada, no avisa más y el anotador
+se puede agregar a la pantalla de inicio, donde abre como app, sin la barra del navegador. Si se
+borra `.celular/`, hay que volver a instalarla. La página no se recarga sola cuando cambia el
+código: al volver a ella, si está en el menú, se recarga; si no, aparece *Hay cambios · Actualizar*.
+Mientras corre, cualquiera en la wifi puede abrirla y cambiar `escena.json`. La terminal muestra a
+cuántos cuadros va el teléfono (`pulso`: `medio` es lo que tarda cada cuadro, en milisegundos).
+
+**Instalada.** Tiene manifiesto e ícono (la tapa de la libreta, en `public/iconos/`). La versión
+compilada trae además un service worker, que arma `vite/offline.ts` con la lista de lo que hay en
+`dist/`: abre sin conexión, pide la página a la red cuando la hay y deja lo demás guardado. Lo que
+guarda una app instalada en el iPhone (nombres, historial, estética) es aparte de lo de Safari.
+
+## Cómo se usa
+
+**Recepción.** Una libreta cerrada sobre la mesa del bar. Al tocarla se da vuelta la tapa y
+en la hoja se cargan los nombres de los dos equipos y si es a 15 o a 30. Si quedó una partida a
+medias, se ofrece seguirla. En una computadora se maneja todo desde la escena: la radio abre la
+música, la caja de fósforos la estética y *Partidas anteriores* el historial. En el teléfono hay
+botones arriba.
+
+**Historial.** Agrupado por usuario: cada nombre muestra lo ganado y lo perdido y, al
+desplegarlo, su versus contra cada rival con todas las partidas entre los dos. No
+importan mayúsculas ni acentos, y en las parejas tampoco el orden (`Emi/Castel` y
+`castel y emi` son los mismos). Lo que quedó sin terminar se ve, pero no suma.
+
+**Anotar.** Un clic en la mitad de cada equipo suma un punto. También se arrastra un
+fósforo desde la caja. La sombra marca dónde cae el próximo. Con el tablero de a 15, al llegar
+a las buenas se queman las malas; en el último punto se queman las del ganador y se elige
+revancha o salir. El mazo termina la partida.
+
+**Corregir.** *Deshacer* (`Z`) y rehacer (`Mayús+Z`) andan siempre, incluso después de
+una quema o de ganar. Arrastrar el último fósforo al otro lado le pasa el punto;
+llevarlo a la caja lo saca. `←` y `→` anotan desde el teclado.
+
+**Acomodar la mesa.** Durante la partida, manteniendo apretada un instante una caja, la radio o el
+mazo se levanta y se lleva a otro lado; con `R` apretada gira. El mantel de los costados se
+arrastra directamente: con `R` lo gira el mouse y con `D` se saca. Vuelve al elegir otra vez esa
+mesa en *Estética*.
+
+**Estética.** Todo cambia en el momento, sobre la mesa que se ve al lado, y queda
+guardado: cinco mesas (nogal, tablones, nogal con mantel a los costados, mantel a cuadros y paño
+verde), zoom (80 % de fábrica), grano de película (20 %), una caja por lado o una grande al
+medio, tablero de a 15 o los 30 a la vista, y sonidos. Cada equipo tiene su desplegable, con
+doce cajas, cuatro fósforos y ocho colores de punta: el fuego arde de ese color. La caja del menú
+queda en el aire para verla de cerca y se gira arrastrándola. Con la caja grande la etiqueta es
+una sola, la del primer equipo, y adentro vienen intercalados los fósforos de los dos.
+
+**Editar la escena.** Mantener apretada la caja del menú, o el botón *Estética*, dos segundos y
+medio corre el anotador y deja la escena sola. En la recepción se regulan la luz ambiente y las
+bombillas de la pared, se arrastran los banderines y los cuadros, y en pantalla grande también la
+radio, la caja y la libreta, a los costados y en profundidad. La libreta se agranda o se achica
+de las puntas de arriba. En la partida se arrastran los listones con los nombres. Un clic en
+cualquier otro lado deja un comentario pinchado ahí. *Restablecer* vuelve a fábrica las
+luces y los lugares, no los comentarios. Se sale con *Listo* o `Esc`.
+
+## Dónde se guardan los datos
+
+Lo que se edita en la escena va a `escena.json`, en la raíz del proyecto, mientras corre
+`npm run dev`. Ahí quedan los comentarios (`notes`): qué dicen, sobre qué cosa están
+(`near`), dónde (`point`, en la escena; `at`, en la pantalla) y en qué ventana. Son los
+pedidos para la próxima sesión: se hacen y se borran del archivo. `npm run build` publica
+las luces y los lugares sin los comentarios, y lo que se edite en el sitio publicado queda
+sólo en ese navegador.
+
+Lo demás, en `localStorage`, en este navegador: historial, partida en curso y estética. El
+historial entra por la interfaz `HistoryStore` de `src/app/storage.ts` (`list`, `save`,
+`remove`, todas asincrónicas). Para pasarlo a Supabase alcanza con otra clase que la
+cumpla y crearla en `src/main.ts` en lugar de `LocalHistoryStore`.
+
+## Cómo está hecho
+
+- `src/app/` — reglas, partida con su lista de movimientos (de ahí sale deshacer),
+  ajustes y guardado. No conoce la pantalla.
+- `src/scene/board.ts` — cada fósforo es un cuerpo: sale de la caja, vuela, rebota, se
+  acomoda y se quema. `layout.ts` dice dónde va cada cosa.
+- `src/scene/styles.ts` — cajas, fósforos, puntas y el color de cada fuego. Para sumar
+  uno alcanza con una entrada acá y su nombre en `src/app/settings.ts`. `wear` es cuánto se gastó
+  una caja y `lacquer`, la lámina con las partes que llevan laca. El logo y la hoja de Tres
+  Patitos están en vectores al lado de su etiqueta.
+- `src/scene/bar.ts` — el bar, en geometría de verdad y en una sola malla armada con
+  `mesher.ts`. `pennants.ts` dibuja los banderines. Su sombra se calcula una vez por
+  ancho de pantalla.
+- `src/scene/props.ts` — la radio, la libreta y el mazo. `cover.ts` es el giro de la tapa, en
+  cuentas puras; `cover-art.ts` la pinta y `curl.wgsl` la dobla. El formulario es HTML de verdad,
+  apoyado sobre la hoja con la misma matriz que la dibuja.
+- `src/scene/cloth.ts` — el mantel de los costados: dónde cae, cómo se arrastra y se gira.
+- `src/scene/device.ts` — `PHONE`. Todo recorte de calidad pasa por ahí, así la computadora
+  dibuja siempre la escena completa. `src/app/pulse.ts` manda los cuadros por segundo.
+- `src/scene/wall.ts` — dónde cuelga cada banderín y cada cuadro, y cómo se llama cada cosa de la
+  recepción. `src/ui/editor.ts` es el editor; `src/app/scene-edits.ts`, lo que guarda.
+- `src/scene/shaders/` — `wood.wgsl` hace las dos maderas, `cloth.wgsl` las telas, `table.wgsl` la mesa con la
+  tiza y la sombra del próximo fósforo, `present.wgsl` el foco, el color y el grano.
+- `src/scene/stage.ts` — pasadas y ritmo. Sólo dibuja cuando algo se mueve; con la
+  escena quieta, el grano repite nada más que la última pasada, a doce cuadros.
+- `src/audio/` — la música y los golpes se sintetizan en el navegador, no hay archivos.
+  `contact.ts` hace las maderas que se tocan y `effects.ts` cada sonido.
+- `src/ui/` — recepción, barra, cajones y anuncio, sin framework.
+- `vite/phone.ts` — `npm run celular`: la raíz y el certificado, la página de entrada y el aviso de
+  cambios (`src/app/fresh.ts` lo muestra). `vite/offline.ts` — el service worker de la versión compilada.
+
+Letras: [Cabin](https://fonts.google.com/specimen/Cabin) y, en la libreta, [Gochi
+Hand](https://fonts.google.com/specimen/Gochi+Hand), las dos con licencia OFL. Con movimiento
+reducido en el sistema, la tapa no gira, los fósforos vuelan menos y el grano queda quieto.
+
+## Antes de publicarlo
+
+El logo de la tapa, la marca de la radio, las cajas de fósforos, los escudos y colores de los
+clubes, las fotos de los cuadros, la de Maradona y la de la camiseta son de sus dueños. Para uso propio no molesta; para un sitio público hace falta permiso o
+cambiarlos. Están en `src/assets/` y en `src/scene/pennants.ts`.

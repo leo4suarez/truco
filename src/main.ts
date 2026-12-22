@@ -1,0 +1,889 @@
+import "@fontsource-variable/cabin/wdth.css";
+import "@fontsource/gochi-hand/latin-400.css";
+import "./style.css";
+
+import { Game, type GameData, type GameSetup } from "./app/game.ts";
+import { HALF, standing, type BoardView, type Side } from "./app/rules.ts";
+import { PAGE_SIZE, RIBBON_REACH, SceneStore, type Point, type SceneEdits } from "./app/scene-edits.ts";
+import { keepFresh } from "./app/fresh.ts";
+import { startPulse } from "./app/pulse.ts";
+import { SettingsStore, type Move } from "./app/settings.ts";
+import { LocalHistoryStore, currentGame, type GameRecord } from "./app/storage.ts";
+import { TableAudio } from "./audio/audio.ts";
+import type { Body } from "./scene/board.ts";
+import { boardShot, lobbyShot, type Shot } from "./scene/camera.ts";
+import { hems, seen, type P } from "./scene/cloth.ts";
+import { TableInput } from "./scene/input.ts";
+import { TABLE, busy, createLayout, footprint, lobbyBox, settle, shade, type Layout, type NameSpot, type Rect, type Spot } from "./scene/layout.ts";
+import { corners, nearestAngle, type V3 } from "./scene/math.ts";
+import { Stage } from "./scene/stage.ts";
+import { COVER, PAGE } from "./scene/cover.ts";
+import { CARD, RADIO, lobbySpots, smallSpot, type PropId } from "./scene/props.ts";
+import { forms } from "./scene/styles.ts";
+import { BACK, FRAMES, FRAME_WALL, FRAME_Z, PENNANTS, PENNANT_RATIO, PENNANT_Z, WALL, framed, frameNear, hang, landmarks, lowest, unhang, type Landmark } from "./scene/wall.ts";
+import { Drawer } from "./ui/drawer.ts";
+import { h, icon } from "./ui/dom.ts";
+import { Editor, type Handle } from "./ui/editor.ts";
+import { historyPanel } from "./ui/history.ts";
+import { HOLD_TO_EDIT, onHold } from "./ui/hold.ts";
+import { Hud } from "./ui/hud.ts";
+import { looksPanel } from "./ui/looks.ts";
+import { RadioPanel } from "./ui/radio.ts";
+import { Reception } from "./ui/reception.ts";
+import { Tag } from "./ui/tag.ts";
+import { Winner, announce } from "./ui/winner.ts";
+
+const PANEL = 392;
+const HINT = "Hacé clic en un lado para anotar, o arrastrá un fósforo desde la caja";
+const HINT_CENTER = "Arrastrá un fósforo de la caja hasta el lado que sumó, o hacé clic en ese lado";
+/** En el menú la cámara queda fija, que la libreta entre justa; el zoom es para la mesa. Con la tapa cerrada mira de más cerca. */
+const MENU_ZOOM = 0.8;
+const CLOSE_UP = 0.9;
+/** Píxeles de CSS por centímetro de hoja. */
+const INK = 56;
+const LEARNED = "truco:aprendido:v1";
+
+const settings = new SettingsStore();
+const scene = new SceneStore(import.meta.env.DEV);
+const history = new LocalHistoryStore();
+const audio = new TableAudio(settings);
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
+let stage: Stage | null = null;
+let input: TableInput | null = null;
+let game: Game | null = null;
+let layout: Layout = createLayout(15, settings.value.boxMode);
+/** Teléfono parado: la mesa se arma en columnas más juntas. */
+const upright = () => innerWidth < innerHeight * 0.8;
+let narrow = upright();
+/** Pantalla grande: todo se maneja tocando las cosas de la escena, sin barra de botones. */
+const scenic = () => innerWidth > 900 && innerHeight > 600 && !upright();
+let winnerTimer = 0;
+/** Fósforo que la mano acaba de soltar: ocupa el lugar del punto en vez de sacar otro. */
+let adopt: { body: Body; side: Side } | undefined;
+
+// ------------------------------------------------------------------ interfaz
+
+const LOOKS = "Estética";
+const drawer = new Drawer(() => frame(0.5));
+const looks = looksPanel(settings, { preview: () => audio.sample(), front: (side) => stage?.setFront(side) });
+const reception = new Reception({
+  start: (setup) => begin(Game.create(setup)),
+  resume: () => {
+    const saved = currentGame.load();
+    if (saved) begin(new Game(saved));
+  },
+  names: (names) => looks.names(names),
+  history: (opener) => showHistory(opener),
+  turn: () => {
+    if (!stage) return;
+    stage.props.lift.target = 0;
+    stage.props.turn.target = 1;
+    if (reduced.matches) {
+      // Sin la vuelta: la hoja aparece en el lugar.
+      stage.props.turn.snap(1);
+      reception.page.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease" });
+    }
+    audio.page();
+    frame(1.2);
+  },
+});
+// La tapa se despega un poco al señalarla, y más al apretarla: ya la tiene la mano.
+for (const [event, amount] of [["pointerenter", 1], ["pointerdown", 1.9], ["pointerup", 1], ["pointerleave", 0], ["pointercancel", 0]] as const)
+  reception.cover.addEventListener(event, ({ pointerType }) => {
+    if (!stage || reception.open || (event === "pointerenter" && pointerType === "touch")) return;
+    stage.props.lift.target = reduced.matches ? 0 : amount;
+    stage.props.attention(amount ? "libreta" : null, amount > 1);
+    stage.wake();
+  });
+const hud = new Hud({
+  leave: () => leave(),
+  undo: () => undo(),
+  redo: () => void game?.redo(),
+  add: (side) => void game?.add(side),
+  looks: (opener) => showLooks(opener),
+  edit: (opener) => edit(opener),
+  sound: () => settings.set("sound", !settings.value.sound),
+  music: () => settings.set("music", !settings.value.music),
+});
+const radio = new RadioPanel(settings, () => stage?.wake());
+const tag = new Tag(HOLD_TO_EDIT);
+const showLooks = (opener: HTMLElement) => drawer.show(LOOKS, looks.el, opener, true);
+const showHistory = (opener: HTMLElement) => void historyPanel(history).then((panel) => drawer.show("Historial", panel, opener));
+const winner = new Winner({ rematch: () => rematch(), leave: () => leave(), undo: () => undo() });
+
+const lobbyButton = (label: string, className: string, onClick: (el: HTMLButtonElement) => void) => {
+  const el = h("button", { type: "button", class: `bar-button ${className}`, "aria-expanded": "false" }, label);
+  el.addEventListener("click", () => onClick(el));
+  return el;
+};
+const musicButton = h("button", { type: "button", class: "bar-button suplente", on: { click: () => settings.set("music", !settings.value.music) } }, icon("music", true), "Música");
+const looksButton = lobbyButton("Estética", "suplente", showLooks);
+onHold(looksButton, HOLD_TO_EDIT, () => edit(looksButton));
+const lobbyBar = h(
+  "nav",
+  { class: "lobby-bar", "aria-label": "Opciones" },
+  musicButton,
+  lobbyButton("Historial", "barra", showHistory),
+  looksButton,
+);
+const editor = new Editor(scene, {
+  screen: () => (game ? "partida" : "recepcion"),
+  handles: () => (stage ? (game ? ribbonHandles(stage) : [...frameHandles(stage), ...pennantHandles(stage), ...(scenic() ? deskHandles(stage) : [])]) : []),
+  locate: (x, y) => locate(stage!, x, y),
+  project: (point) => stage!.project(point),
+  closed: () => {
+    reception.el.inert = false;
+    frame(0.6);
+    if (input && game) input.enabled = true;
+    input?.refresh();
+  },
+});
+document.body.append(reception.el, lobbyBar, hud.el, winner.el, radio.el, tag.el, drawer.el, editor.el);
+
+const paintToggles = () => {
+  musicButton.setAttribute("aria-pressed", String(settings.value.music));
+  hud.setSound(settings.value.sound);
+  hud.setMusic(settings.value.music);
+  if (!stage) return;
+  stage.props.power.target = settings.value.music ? 1 : 0;
+  stage.props.volume.target = settings.value.musicVolume;
+  stage.wake();
+};
+paintToggles();
+receive();
+
+// ------------------------------------------------------------------ partida
+
+/** La mesa para esta partida, en esta pantalla. */
+const arrange = (data: GameData): Layout => createLayout(view(data), settings.value.boxMode, (narrow = upright()), forms(settings.value.kits), scenic());
+const view = (data: GameData): BoardView => (data.target === 15 ? 15 : settings.value.view);
+
+function begin(next: Game): void {
+  const saved = currentGame.load();
+  // Empezar otra deja la anterior en el historial, sin terminar.
+  if (saved && saved.id !== next.data.id && saved.moves.length) void history.save(record(new Game(saved)));
+  game = next;
+  currentGame.save(game.data);
+  game.onChange(({ before, after, enteredBuenas, winner: won }) => {
+    if (!game) return;
+    currentGame.save(game.data);
+    window.clearTimeout(winnerTimer);
+    winner.hide();
+    paint({ adopt });
+    adopt = undefined;
+    if (localStorage.getItem(LEARNED) === null && after[0] + after[1] > before[0] + before[1]) localStorage.setItem(LEARNED, "1");
+    if (after[0] + after[1] > 0) hud.hint(null);
+    const [a, b] = game.data.teams;
+    const tally = `${a.name} ${standing(after[0], game.target)}, ${b.name} ${standing(after[1], game.target)}`;
+    if (won === undefined) {
+      hud.say(enteredBuenas === undefined ? tally : `${game.data.teams[enteredBuenas].name} entra en buenas. ${tally}`);
+      // Se deshizo el punto que la cerraba: esa partida todavía no terminó.
+      if (before[0] >= game.target || before[1] >= game.target) {
+        void history.remove(game.data.id);
+        frame(0.7);
+      }
+    } else {
+      hud.say(`${announce(game.data, won)}, ${after[won]} a ${after[won === 0 ? 1 : 0]}`);
+      void history.save(record(game));
+      winnerTimer = window.setTimeout(() => void celebrate(won), reduced.matches ? 500 : 1900);
+    }
+  });
+
+  drawer.close();
+  winner.hide();
+  document.body.dataset.screen = "partida";
+  radio.close();
+  const [a, b] = game.data.teams;
+  document.title = `${a.name} y ${b.name}, anotador de truco`;
+  hud.names(a.name, b.name);
+  looks.names([a.name, b.name]);
+  layout = arrange(game.data);
+  if (stage) {
+    stage.board.start(layout, game.scores, game.target);
+    stage.lobby.target = 0;
+  }
+  paint({ arriving: true });
+  frame(reduced.matches ? 0.3 : 0.9);
+  if (input) input.enabled = true;
+  input?.refresh();
+  const fresh = game.scores[0] + game.scores[1] === 0;
+  hud.hint(fresh && localStorage.getItem(LEARNED) === null ? (settings.value.boxMode === "centro" ? HINT_CENTER : HINT) : null);
+  if (game.winner !== undefined) winnerTimer = window.setTimeout(() => void celebrate(game!.winner!), 1900);
+  (document.activeElement as HTMLElement | null)?.blur();
+}
+
+/** Pasa el estado de la partida a la mesa y a la barra. */
+function paint(options: { adopt?: { body: Body; side: Side }; arriving?: boolean } = {}): void {
+  if (!game) return;
+  hud.update(game);
+  if (!stage) return;
+  const scores = game.scores;
+  if (!options.arriving) stage.board.sync(scores, game.target, { adopt: options.adopt });
+  for (const side of [0, 1] as const) {
+    stage.ribbons[side].set(game.data.teams[side].name, nameSpot(side));
+    stage.ribbons[side].unroll.target = 1;
+    stage.states[side].set(stage.board.closing(side) ? `${HALF} malas` : standing(scores[side], game.target), layout.states[side]);
+    stage.states[side].opacity.target = 1;
+  }
+  stage.lines[0].target = 1;
+  stage.lines[1].target = layout.view === 30 ? 1 : 0;
+  input?.refresh();
+  stage.wake();
+}
+
+function undo(): void {
+  input?.cancel();
+  game?.undo();
+}
+
+async function celebrate(won: Side): Promise<void> {
+  if (!game || game.winner !== won) return;
+  const { data } = game;
+  // Cuántas ganó cada uno desde que se sentaron.
+  const played = (await history.list()).filter((r) => r.seriesId === data.seriesId);
+  if (game?.data !== data || game.winner !== won) return;
+  winner.show(data, won, game.scores, [played.filter((r) => r.winner === 0).length, played.filter((r) => r.winner === 1).length]);
+  drawer.close();
+  audio.win();
+  frame(1.1);
+}
+
+function rematch(): void {
+  if (!game) return;
+  const { target, teams, seriesId } = game.data;
+  currentGame.clear();
+  begin(Game.create({ target, teams }, seriesId));
+}
+
+function leave(): void {
+  window.clearTimeout(winnerTimer);
+  input?.cancel();
+  winner.hide();
+  drawer.close();
+  hud.hint(null);
+  // Terminada ya está en el historial; a medio jugar queda para seguirla.
+  if (game && (game.winner !== undefined || !game.canUndo)) currentGame.clear();
+  game = null;
+  receive();
+  if (!stage) return;
+  if (input) input.enabled = false;
+  stage.board.lobby(false);
+  stage.lobby.target = 1;
+  for (const s of [...stage.ribbons.map((r) => r.unroll), ...stage.states.map((t) => t.opacity), ...stage.lines, ...stage.hover, ...stage.ghost]) s.target = 0;
+  input?.refresh();
+  frame(reduced.matches ? 0.3 : 0.9);
+}
+
+function receive(): void {
+  document.body.dataset.screen = "recepcion";
+  document.title = "Anotador de truco";
+  const saved = currentGame.load();
+  const open = saved?.moves.length ? new Game(saved) : null;
+  // Si la página se cerró con el anuncio puesto, esa partida ya está en el historial.
+  if (open?.winner !== undefined) currentGame.clear();
+  reception.offer(open && open.winner === undefined ? { names: [open.data.teams[0].name, open.data.teams[1].name], scores: open.scores } : null);
+  void history.list().then((records) => reception.know([...new Set(records.flatMap((r) => r.teams.map((t) => t.name)))].slice(0, 60)));
+  looks.names(reception.names);
+  reception.invite();
+}
+
+function record(of: Game): GameRecord {
+  const { id, seriesId, startedAt, target, teams } = of.data;
+  return { id, seriesId, startedAt, endedAt: new Date().toISOString(), target, teams, scores: of.scores, winner: of.winner ?? null };
+}
+
+// ------------------------------------------------------------------ editar la escena
+
+/** Dónde va el listón de cada equipo: su lugar, más lo que se lo haya corrido. */
+function nameSpot(side: Side): NameSpot {
+  const { x, z, scale } = layout.names[side];
+  const [dx, dz] = scene.value.ribbons[side];
+  return { x: x + dx * scale, z: z + dz * scale, scale };
+}
+
+function edit(opener: HTMLElement): void {
+  if (!stage) return;
+  drawer.close();
+  input?.cancel();
+  if (input) input.enabled = false;
+  input?.refresh();
+  // Sin el vaivén del puntero: lo que se acomoda tiene que quedarse quieto.
+  stage.camera.swayX.target = stage.camera.swayY.target = 0;
+  radio.close();
+  reception.el.inert = true;
+  void editor.show(opener);
+  frame(0.6);
+  stage.wake();
+}
+
+const limit = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+
+/** El recuadro de pantalla que encierra esos puntos de la escena. */
+function around(on: Stage, points: readonly V3[]): ReturnType<Handle["box"]> {
+  const at = points.map((p) => on.project(p));
+  const [xs, ys] = [at.map((p) => p[0]), at.map((p) => p[1])];
+  const [x, y] = [Math.min(...xs), Math.min(...ys)];
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+/** Lo que hay apoyado en la mesa del menú: todo se corre, y la libreta además cambia de tamaño. */
+function deskHandles(on: Stage): Handle[] {
+  const { props, board, camera } = on;
+  const aspect = () => innerWidth / innerHeight;
+  const change = (patch: Partial<SceneEdits["desk"]>) => scene.set({ desk: { ...scene.value.desk, ...patch } });
+  const slides = (id: Loose, label: string, box: Handle["box"], tall: () => number, touch: (dir: V3) => number): Handle => {
+    const at = (): Point => {
+      const now = desk(aspect());
+      const { x, z } = (id === "pad" ? now.libreta : now[id])!;
+      return [x, z];
+    };
+    const home = () => (id === "box" ? lobbyBox(aspect()) : lobbySpots(aspect())[id === "pad" ? "libreta" : id]);
+    // Se guarda donde queda de verdad: pasarse del borde y volver no deja un tramo muerto.
+    const move = (x: number, z: number) => {
+      const { x: hx, z: hz } = home();
+      const [sx, sz] = within(id, [x, z], aspect());
+      change({ [id]: [sx - hx, sz - hz] });
+    };
+    return {
+      id: `mesa-${id}`,
+      label,
+      box,
+      grab: (px, py) => {
+        // El punto que se tocó queda debajo de la mano: se mueve en el plano de la altura a la que está.
+        const dir = camera.ray((px / innerWidth) * 2 - 1, 1 - (py / innerHeight) * 2);
+        const far = touch(dir);
+        const height = far < Infinity ? camera.eye[1] + dir[1] * far : tall() / 2;
+        const back = -TABLE.z - 6;
+        const from = on.slide(px, py, height, back);
+        const [x, z] = at();
+        return (qx, qy) => {
+          const to = on.slide(qx, qy, height, back);
+          move(x + to[0] - from[0], z + to[2] - from[2]);
+        };
+      },
+      drop: () => audio.rest({ box: 0, radio: 3, pad: 4 }[id], at()[0]),
+      nudge: (dx, dz) => move(at()[0] + dx * 0.2, at()[1] + dz * 0.2),
+    };
+  };
+  const box = () => board.boxes.all[0];
+  const touched = (id: PropId) => (dir: V3) => {
+    const thing = props.at(camera.eye, dir);
+    return thing?.id === id ? thing.far : Infinity;
+  };
+  const resize = (size: number) => change({ page: limit(size, PAGE_SIZE.min, PAGE_SIZE.max) });
+  return [
+    {
+      ...slides("pad", "La libreta", () => around(on, props.corners("libreta")), () => PAGE.height * props.size.value, touched("libreta")),
+      sizes: {
+        // Crece desde donde se apoya: cuenta cuánto se aleja la mano de ahí.
+        grab: (px, py) => {
+          const [bx, by] = on.project(props.all.libreta.pos);
+          const from = Math.max(60, Math.hypot(px - bx, py - by));
+          const { page } = scene.value.desk;
+          return (qx, qy) => resize((page * Math.hypot(qx - bx, qy - by)) / from);
+        },
+        nudge: (by) => resize(scene.value.desk.page + by * 0.02),
+      },
+    },
+    slides("radio", "La radio", () => around(on, props.corners("radio")), () => RADIO.height, touched("radio")),
+    slides("box", "La caja de fósforos", () => around(on, corners(box().origin, box().quat, ...box().bounds)), () => box().size.height, (dir) => board.boxes.touch(camera.eye, dir)),
+  ];
+}
+
+function pennantHandles(on: Stage): Handle[] {
+  return PENNANTS.map(({ id, label, x: homeX, y: homeY, width }) => {
+    const at = (): Point => scene.value.pennants[id] ?? [homeX, homeY];
+    const move = (x: number, y: number) => scene.set({ pennants: { ...scene.value.pennants, [id]: [limit(x, WALL.x0, WALL.x1), limit(y, WALL.y0, WALL.y1)] } });
+    return {
+      id,
+      label,
+      box: () => {
+        const [x, y] = [hang(at()[0], on.shift), at()[1]];
+        const [left, top] = on.project([x - width / 2 - 0.5, y + 0.6, PENNANT_Z]);
+        const [right, bottom] = on.project([x + width / 2 + 0.5, y - width * PENNANT_RATIO, PENNANT_Z]);
+        return { x: left, y: top, width: right - left, height: bottom - top };
+      },
+      grab: (px, py) => {
+        const from = on.unproject(px, py, PENNANT_Z);
+        const [dx, dy] = [hang(at()[0], on.shift) - from[0], at()[1] - from[1]];
+        return (qx, qy) => {
+          const to = on.unproject(qx, qy, PENNANT_Z);
+          move(unhang(to[0] + dx, on.shift), to[1] + dy);
+        };
+      },
+      nudge: (dx, dy) => move(at()[0] + dx * 0.2, at()[1] - dy * 0.2),
+    };
+  });
+}
+
+function frameHandles(on: Stage): Handle[] {
+  return FRAMES.map((frame) => {
+    const { id, label, width, height, rail } = frame;
+    const [half, high] = [width / 2 + rail, height / 2 + rail];
+    const at = (): Point => scene.value.frames[id] ?? [frame.x, frame.y];
+    const seen = () => hang(at()[0], on.shift, frameNear(on.shift));
+    const move = (x: number, y: number) => scene.set({ frames: { ...scene.value.frames, [id]: [limit(x, FRAME_WALL.x0, FRAME_WALL.x1), limit(y, lowest(frame), FRAME_WALL.y1)] } });
+    return {
+      id: `cuadro-${id}`,
+      label,
+      box: () => {
+        if (!framed(frame, at()[0], on.shift)) return { x: -999, y: -999, width: 0, height: 0 };
+        // Las cuatro esquinas: contra los costados, la perspectiva corre las de arriba más que las de abajo.
+        return around(on, [-half, half].flatMap((dx) => [-high, high].map((dy): V3 => [seen() + dx, at()[1] + dy, FRAME_Z])));
+      },
+      grab: (px, py) => {
+        const from = on.unproject(px, py, FRAME_Z);
+        const [dx, dy] = [seen() - from[0], at()[1] - from[1]];
+        return (qx, qy) => {
+          const to = on.unproject(qx, qy, FRAME_Z);
+          move(unhang(to[0] + dx, on.shift, frameNear(on.shift)), to[1] + dy);
+        };
+      },
+      nudge: (dx, dy) => move(at()[0] + dx * 0.2, at()[1] - dy * 0.2),
+    };
+  });
+}
+
+function ribbonHandles(on: Stage): Handle[] {
+  return ([0, 1] as const).map((side) => {
+    const move = (x: number, z: number) => {
+      const ribbons: [Point, Point] = [...scene.value.ribbons];
+      ribbons[side] = [limit(x, -RIBBON_REACH.x, RIBBON_REACH.x), limit(z, RIBBON_REACH.z0, RIBBON_REACH.z1)];
+      scene.set({ ribbons });
+    };
+    return {
+      id: `liston-${side}`,
+      label: `Listón de ${game!.data.teams[side].name}`,
+      box: () => {
+        const { x, z, scale } = nameSpot(side);
+        const { reach } = on.ribbons[side];
+        const [left, top] = on.project([x - reach, 0.5, z - 1.6 * scale]);
+        const [right, bottom] = on.project([x + reach, 0, z + 4.4 * scale]);
+        return { x: left, y: top, width: right - left, height: bottom - top };
+      },
+      grab: (px, py) => {
+        const from = on.unproject(px, py);
+        const [x, z] = scene.value.ribbons[side];
+        return (qx, qy) => {
+          const to = on.unproject(qx, qy);
+          const { scale } = layout.names[side];
+          move(x + (to[0] - from[0]) / scale, z + (to[2] - from[2]) / scale);
+        };
+      },
+      nudge: (dx, dz) => move(scene.value.ribbons[side][0] + dx * 0.1, scene.value.ribbons[side][1] + dz * 0.1),
+    };
+  });
+}
+
+/** Lo que hay sobre la mesa en plena partida, para nombrar a qué apunta un comentario. */
+function tableLandmarks(): Landmark[] {
+  const sides = ["izquierda", "derecha"] as const;
+  return ([0, 1] as const).flatMap((side): Landmark[] => {
+    const { x, z, scale } = nameSpot(side);
+    const state = layout.states[side];
+    const column = layout.slots[side];
+    const [top, bottom] = [Math.min(...column.map((s) => s.z)), Math.max(...column.map((s) => s.z))];
+    const box = stage!.board.boxes.all[layout.boxMode === "centro" ? 2 : side].origin;
+    const { x: thingX, z: thingZ } = stage!.things[3 + side];
+    return [
+      ...(layout.radio ? [{ label: side === 0 ? "la radio" : "el mazo", at: [thingX.value, 1, thingZ.value] as V3, half: [4, 4] as const }] : []),
+      { label: `el listón de la ${sides[side]}`, at: [x, 0.5, z], half: [stage!.ribbons[side].reach, 1.7 * scale] },
+      { label: `el tanto de la ${sides[side]}`, at: [(state.x0 + state.x1) / 2, 0, (state.z0 + state.z1) / 2], half: [2.6 * scale, 0.8 * scale] },
+      { label: `los fósforos de la ${sides[side]}`, at: [layout.names[side].x, 0, (top + bottom) / 2], half: [3, (bottom - top) / 2 + 1] },
+      { label: layout.boxMode === "centro" ? "la caja del medio" : `la caja de la ${sides[side]}`, at: [box[0], 1, box[2]], half: layout.boxMode === "centro" ? [5.6, 3] : [3.6, 2] },
+    ];
+  });
+}
+
+/** Lo que hay sobre la mesa del menú. */
+function menuLandmarks(): Landmark[] {
+  const { board, props } = stage!;
+  const [x, , z] = board.boxes.all[0].origin;
+  const { radio, libreta } = props.all;
+  return [
+    ...(scenic() ? [
+      { label: "la radio", at: [radio.x.value, RADIO.height / 2, radio.z.value] as V3, half: [5, 3.4] as const },
+      { label: reception.open ? "la libreta" : "la tapa de la libreta", at: [libreta.x.value, 6 * props.size.value, libreta.z.value - 1.6] as V3, half: [4.8 * props.size.value, 6.2 * props.size.value] as const },
+    ] : []),
+    { label: "la caja de fósforos", at: [x, 0.8, z], half: [4.4, 2] },
+    ...board.bodies.map((body): Landmark => ({ label: "los fósforos sueltos", at: [body.pos[0], 0, body.pos[2]], half: [2, 1] })),
+  ];
+}
+
+/** El punto de la escena que hay en ese píxel y lo que tiene más cerca. */
+function locate(on: Stage, px: number, py: number): { point: V3; near: string } {
+  const onTable = on.unproject(px, py);
+  const wall = !game && (onTable[2] < -TABLE.z || onTable[2] > 60);
+  const point = wall ? on.unproject(px, py, BACK) : onTable;
+  let near = wall ? "la pared" : "la mesa";
+  let best = 1.2;
+  for (const { label, at, half } of game ? tableLandmarks() : [...landmarks(on.shift, scene.value.pennants, scene.value.frames), ...menuLandmarks()]) {
+    const [x, y] = on.project(at);
+    const unit = on.project([at[0] + 1, at[1], at[2]])[0] - x;
+    const far = Math.max(Math.abs(px - x) / (half[0] * unit), Math.abs(py - y) / (half[1] * unit));
+    if (far < best) [best, near] = [far, label];
+  }
+  return { point, near };
+}
+
+scene.onChange((value) => {
+  if (!stage) return;
+  stage.setWall(value);
+  if (!game) placeDesk(editor.holding ? 0 : 0.35);
+  if (game) for (const side of [0, 1] as const) stage.ribbons[side].set(game.data.teams[side].name, nameSpot(side), editor.open);
+});
+addEventListener("pagehide", () => void scene.flush());
+
+// ------------------------------------------------------------------ cámara
+
+function frame(response: number): void {
+  if (!stage) return;
+  const [w, hgt] = [innerWidth, innerHeight];
+  const panel = drawer.open && w > 900 ? PANEL : 0;
+  const quick = reduced.matches ? Math.min(response, 0.3) : response;
+  const { zoom, cloth, bare } = settings.value;
+  const free = 1 - (panel / w) * 2;
+  const wide = scenic();
+  // Vistiendo la mesa: el menú se va y la caja de la recepción queda flotando para verla de cerca.
+  const dressing = drawer.showing === LOOKS;
+  document.body.toggleAttribute("data-scenic", wide);
+  document.body.toggleAttribute("data-looks", dressing);
+  audio.scene(!game, wide);
+  if (!wide) radio.close();
+  const { board, props } = stage;
+  if (!game) {
+    const still = lobbyShot(w / hgt, panel / w, dressing ? zoom : MENU_ZOOM);
+    const shot = wide && !dressing && !editor.open && !reception.open ? lobbyShot(w / hgt, panel / w, CLOSE_UP) : still;
+    stage.camera.to(shot, quick);
+    board.aside(upright() ? null : w / hgt, response === 0);
+    board.boxes.show(dressing ? showcase(shot) : null, reduced.matches);
+    placeDesk(quick);
+    stage.layCloth(hems(still, w / hgt, free, null), seen(still, w / hgt, free), cloth.menu, bare.menu, quick);
+  } else {
+    const { area } = layout;
+    const side = Math.max(16, w * 0.022);
+    const insets = { top: wide ? 40 : 66, right: side + panel, bottom: 22, left: side };
+    // Más zoom es menos distancia, sin moverse del centro de la mesa.
+    // Con el teléfono parado sobra alto y falta ancho: el margen que deja alejarse no se nota.
+    const near = narrow ? Math.max(zoom, Math.min(0.97, zoom * 1.22)) : zoom;
+    const fit = boardShot(area, w, hgt, insets);
+    const middle = [(area.x0 + area.x1) / 2, 0, (area.z0 + area.z1) / 2];
+    const shot = { ...fit, target: fit.target.map((v, i) => middle[i] + (v - middle[i]) / near) as typeof fit.target, distance: fit.distance / near };
+    ground = seen(shot, w / hgt, free);
+    placeThings(quick);
+    stage.layCloth(hems(shot, w / hgt, free, layout), seen(shot, w / hgt, free), cloth.partida, bare.partida, quick);
+    if (winner.el.dataset.open !== undefined && w > 620) {
+      // Con el anuncio puesto, la mitad que ganó se acomoda en su mitad de la pantalla.
+      const won = game.winner ?? 0;
+      const half = won === 0 ? { ...area, x1: 0 } : { ...area, x0: 0 };
+      stage.camera.to(boardShot(half, w, hgt, won === 0 ? { ...insets, right: w * 0.5 } : { ...insets, left: w * 0.5 }), quick);
+    } else stage.camera.to(shot, quick);
+  }
+  stage.wake();
+}
+
+/** Con qué nombre se guarda dónde quedó cada cosa de la partida: cada disposición de la mesa lleva la suya. */
+const tablePlace = () => `${layout.boxMode}-${layout.view}${narrow ? "-parado" : ""}`;
+
+/** Lo que se puede correr en la mesa del menú. */
+type Loose = "radio" | "box" | "pad";
+
+/** El lugar de la mesa del menú más cercano a ése en el que entra lo que ocupa cada cosa. */
+function within(id: Loose, at: Point, aspect: number): Point {
+  // La libreta ocupa para atrás: la hoja va recostada y la tapa le hace de pie.
+  const deep = PAGE.height * 0.53 * scene.value.desk.page;
+  const foot = id === "radio" ? shade(lobbySpots(aspect).radio.yaw, RADIO.width, RADIO.depth)
+    : id === "box" ? footprint(lobbyBox(aspect), stage!.board.boxes.all[0].size)
+    : { ...shade(0, COVER.width * scene.value.desk.page, deep), z: -deep / 2 };
+  return settle(at, foot, [], seen(lobbyShot(aspect, 0, MENU_ZOOM), aspect, 1));
+}
+
+/** El menú: cada cosa en su lugar. En pantalla grande, más lo que se la haya corrido editando la escena. */
+function desk(aspect: number) {
+  if (!scenic()) return { radio: undefined, libreta: smallSpot(upright()), box: lobbyBox(aspect), page: smallPage(aspect) };
+  const { radio, box, pad, page } = scene.value.desk;
+  const spots = lobbySpots(aspect);
+  const put = <T extends { x: number; z: number }>(id: Loose, home: T, [dx, dz]: Point): T => {
+    if (!dx && !dz) return home;
+    const [x, z] = within(id, [home.x + dx, home.z + dz], aspect);
+    return { ...home, x, z };
+  };
+  return { radio: put("radio", spots.radio, radio), libreta: put("pad", spots.libreta, pad), box: put("box", lobbyBox(aspect), box), page };
+}
+
+/** En pantallas chicas la libreta mide lo que entra: a lo ancho con el teléfono parado, a lo alto acostado. */
+function smallPage(aspect: number): number {
+  const { fov, distance, elevation, target } = lobbyShot(aspect, 0, MENU_ZOOM);
+  const { z } = smallSpot(upright());
+  const far = distance + (target[1] - 6) * Math.sin(elevation) - (z - target[2]) * Math.cos(elevation);
+  const tall = 2 * far * Math.tan(fov / 2);
+  return Math.min((0.9 * tall * aspect) / COVER.width, ((upright() ? 0.62 : 0.84) * tall) / COVER.height);
+}
+
+function placeDesk(response: number): void {
+  const { board, props } = stage!;
+  const aspect = innerWidth / innerHeight;
+  const { radio, libreta, box, page } = desk(aspect);
+  const home = lobbyBox(aspect);
+  // Vistiendo la mesa se va todo; en el teléfono, también al editar: la libreta taparía la pared.
+  const away = drawer.showing === LOOKS || (editor.open && !scenic());
+  props.arrange(away ? {} : { radio, libreta }, 1, response, page);
+  board.boxes.move(scenic() ? [[box.x - home.x, box.z - home.z, 0]] : [], response === 0);
+  stage!.wake();
+}
+
+/** Las cuatro puntas de mesa que entran en pantalla durante la partida. */
+let ground: readonly P[] = [];
+/** Dónde va en la partida cada una de `stage.things` si nadie la movió, y lo que ocupa girada así. */
+const homes = (): readonly (Spot | null)[] => [...layout.boxes, layout.radio, layout.deck];
+function foot(i: number, turn: number): ReturnType<typeof footprint> {
+  if (i < 3) return footprint({ ...layout.boxes[i], yaw: layout.boxes[i].yaw + turn }, stage!.board.boxes.all[i].size);
+  const [length, width] = i === 3 ? [RADIO.width, RADIO.depth] : [CARD.width, CARD.height];
+  return shade(homes()[i]!.yaw + turn, length, width);
+}
+
+/** Lo guardado, llevado a lugares donde no tape nada de lo que se usa ni se salga de la pantalla. `last` es lo que se acaba de soltar: cede eso, no lo demás. */
+function arranged(moves: readonly Move[], last = -1): Move[] {
+  const at = homes();
+  const all = at.map((_, i): Move => moves[i] ?? [0, 0, 0]);
+  const here = (i: number): Rect => {
+    const [{ x, z, hx, hz }, home] = [foot(i, all[i][2]), at[i]!];
+    const [cx, cz] = [home.x + all[i][0] + x, home.z + all[i][1] + z];
+    return { x0: cx - hx - 0.4, x1: cx + hx + 0.4, z0: cz - hz - 0.4, z1: cz + hz + 0.4 };
+  };
+  const used = [...stage!.board.active, 3, 4].filter((i) => at[i]);
+  const fixed = busy(layout);
+  for (const i of [...used.filter((i) => i !== last), ...used.filter((i) => i === last)]) {
+    const [dx, dz, turn] = all[i];
+    if (!dx && !dz && !turn) continue;
+    const home = at[i]!;
+    const others = used.filter((k) => k !== i).map(here);
+    const [x, z] = settle([home.x + dx, home.z + dz], foot(i, turn), [...fixed, ...others], ground);
+    all[i] = [x - home.x, z - home.z, turn];
+  }
+  return all;
+}
+
+/** Pone las cajas, la radio y el mazo donde se los dejó. */
+function placeThings(response: number): void {
+  const { board, props } = stage!;
+  const moves = arranged(settings.value.moved[tablePlace()] ?? []);
+  const put = (home: Spot | null, [dx, dz, turn]: Move): Spot | undefined => home ? { ...home, x: home.x + dx, z: home.z + dz, yaw: home.yaw + turn } : undefined;
+  board.boxes.move(moves.slice(0, 3));
+  props.arrange({ radio: put(layout.radio, moves[3]), mazo: put(layout.deck, moves[4]) }, 0, response);
+}
+
+/** Se apoyó algo: se guarda el lugar libre más cercano a donde se lo soltó. */
+function rest(thing: number, [x, z]: P, yaw: number): void {
+  const home = homes()[thing];
+  if (!home) return;
+  const moves = [...arranged(settings.value.moved[tablePlace()] ?? [])];
+  moves[thing] = [x - home.x, z - home.z, nearestAngle(0, yaw - home.yaw)];
+  settings.move(tablePlace(), thing, arranged(moves, thing)[thing]);
+  audio.rest(thing, x);
+}
+
+/** Dónde flota la caja: siempre a la misma distancia de quien mira, en el medio de lo que deja libre el cajón. */
+function showcase(shot: Shot): V3 {
+  const near = 1 - (narrow ? 43 : 21) / shot.distance;
+  const [x, y, z] = shot.target;
+  const along = shot.distance * near;
+  // En el teléfono el cajón sube desde abajo: el medio de lo libre está más arriba.
+  const rise = narrow ? 0.56 * (1 - near) * shot.distance * Math.tan(shot.fov / 2) : 0;
+  return [x * near, y + Math.sin(shot.elevation) * along + Math.cos(shot.elevation) * rise, z + Math.cos(shot.elevation) * along - Math.sin(shot.elevation) * rise];
+}
+
+/** Acomoda la mesa de nuevo, con la partida como está. */
+function relayout(): void {
+  if (!stage || !game) return;
+  input?.cancel();
+  layout = arrange(game.data);
+  stage.board.relayout(layout);
+  paint();
+}
+
+addEventListener("resize", () => {
+  if (game && (narrow !== upright() || scenic() !== !!layout.radio)) relayout();
+  frame(0.25);
+});
+
+// ------------------------------------------------------------------ estética y teclado
+
+settings.onChange((value, changed) => {
+  paintToggles();
+  if (!stage) return;
+  if (changed === "table") void stage.setTable(value.table);
+  if (changed === "kits") for (const side of [0, 1] as const) void stage.setKit(side, value.kits[side]);
+  if (changed === "zoom") frame(0.22);
+  if (changed === "moved" || changed === "cloth" || changed === "bare") frame(0.42);
+  if (changed === "grain") stage.setGrain(value.grain);
+  const boxes = forms(value.kits);
+  if (changed === "kits" && !game) stage.board.boxes.forms = boxes;
+  // En la partida, si son de otra forma o van paradas en vez de acostadas, hay que hacerles lugar.
+  const reshaped = changed === "kits" && JSON.stringify(boxes) !== JSON.stringify(layout.forms);
+  if ((changed === "view" || changed === "boxMode" || reshaped) && game) {
+    relayout();
+    frame(0.7);
+  }
+});
+
+reduced.addEventListener("change", () => stage && (stage.reducedMotion = stage.board.reducedMotion = reduced.matches));
+
+addEventListener("keydown", (event) => {
+  if (editor.open) return;
+  if (event.key === "Escape") {
+    if (input?.holding) input.cancel();
+    else if (radio.open) radio.close();
+    else drawer.close();
+    return;
+  }
+  const target = event.target as HTMLElement;
+  if (!game || target.matches("input")) return;
+  const key = event.key.toLowerCase();
+  if (key === "z" && !event.altKey) {
+    event.preventDefault();
+    if (event.shiftKey) game.redo();
+    else undo();
+  } else if (key === "y" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    game.redo();
+  } else if ((key === "arrowleft" || key === "arrowright") && !event.repeat && !event.metaKey && !event.altKey && !event.ctrlKey) {
+    event.preventDefault();
+    game.add(key === "arrowleft" ? 0 : 1);
+  }
+});
+
+// ------------------------------------------------------------------ mesa
+
+/** La tapa ya llegó atrás. */
+let landed = false;
+const pulse = import.meta.env.MODE === "celular" ? startPulse(() => stage?.pace ?? null) : null;
+keepFresh(() => !game && !drawer.open && !editor.open && !reception.open);
+
+async function setUpTable(): Promise<void> {
+  const canvas = document.querySelector<HTMLCanvasElement>("#escena")!;
+  // Los nombres se dibujan en los listones: la letra tiene que estar cargada.
+  const saved = scene.load();
+  await Promise.all(["700", "700 semi-condensed", "700 condensed"].map((f) => document.fonts.load(`${f} 100px "Cabin Variable"`, "ÑANDÚ 15")));
+  const { table, kits } = settings.value;
+  stage = await Stage.create(canvas, { table, kits }, {
+    frame: (dt, s) => {
+      pulse?.(dt);
+      input?.step(dt);
+      audio.heat(s.fire.heat);
+      if (!landed && s.props.turn.value > 0.96) {
+        landed = true;
+        if (!reduced.matches) audio.settle();
+      }
+    },
+    drawn: () => {
+      editor.place();
+      dressScene();
+    },
+    impact: (force, x) => audio.impact(force, x),
+    take: (x) => audio.take(x),
+    back: (x) => audio.back(x),
+    ignite: () => audio.strike(),
+    burned: () => paint(),
+  });
+  stage.reducedMotion = stage.board.reducedMotion = reduced.matches;
+  stage.board.boxes.forms = forms(kits);
+  stage.setGrain(settings.value.grain);
+  stage.props.power.snap(settings.value.music ? 1 : 0);
+  stage.props.volume.snap(settings.value.musicVolume);
+  input = new TableInput(stage, {
+    add: (side, body) => {
+      adopt = body && { body, side };
+      if (!game?.add(side) && body) stage!.board.returnHeld(body);
+      adopt = undefined;
+    },
+    remove: (side) => void game?.remove(side),
+    transfer: (from, body) => {
+      adopt = { body, side: from === 0 ? 1 : 0 };
+      if (!game?.transfer(from)) stage!.board.returnHeld(body);
+      adopt = undefined;
+    },
+    askSide: () => hud.nudge(HINT_CENTER),
+    cloth: (index, to) => settings.pullCloth(game ? "partida" : "menu", index, to),
+    strip: (index, x) => {
+      audio.cloth(x);
+      settings.stripCloth(game ? "partida" : "menu", index);
+      if (!game) return;
+      hud.nudge("Sacaste el mantel. Para volver a ponerlo, elegí la mesa en Estética");
+      setTimeout(() => hud.hint(null), 6000);
+    },
+    tug: (x) => audio.cloth(x),
+    lift: (thing, x) => audio.lift(thing, x),
+    rest,
+    prop: (id) => useProp(id),
+    dress: (side) => {
+      looks.dress(side);
+      showLooks(game ? hud.looks : looksButton);
+    },
+    edit: () => edit(game ? hud.looks : looksButton),
+    hold: HOLD_TO_EDIT,
+    get scenic() {
+      return scenic();
+    },
+    get locked() {
+      return !game || game.winner !== undefined;
+    },
+  });
+
+  await saved;
+  stage.setWall(scene.value);
+  frame(0);
+  if (game) {
+    // La mesa terminó de cargar con la partida ya empezada.
+    stage.board.start(layout, game.scores, game.target, true);
+    stage.lobby.snap(0);
+    stage.lobby.target = 0;
+    input.enabled = true;
+    paint({ arriving: true });
+  }
+  if (!game && !reduced.matches) {
+    // Entra acercándose a la libreta.
+    stage.camera.to(lobbyShot(innerWidth / innerHeight, 0, 0.66), 0);
+    frame(1.7);
+  }
+  stage.wake();
+  document.body.dataset.ready = "";
+  await looks.paintWood(stage);
+}
+
+/** La radio abre sus perillas; el mazo se levanta de la mesa. */
+function useProp(id: PropId): void {
+  if (id === "radio") {
+    audio.knob(stage!.props.all.radio.x.value);
+    radio.toggle(game ? hud.music : musicButton);
+  } else if (id === "mazo") leave();
+}
+
+/** Lo que va escrito encima de la escena, cada vez que ella se mueve: la hoja, los nombres y las perillas. */
+function dressScene(): void {
+  if (!stage || !input) return;
+  if (!game) {
+    const { page, cover } = reception;
+    page.style.transform = stage.pageMatrix(INK);
+    if (!reception.open) cover.style.transform = stage.coverMatrix(INK);
+    // Lo escrito aparece a medida que la tapa lo destapa.
+    const hidden = stage.props.hidden(stage.camera.eye);
+    const clip = hidden > 0.01 ? `inset(${((100 * hidden) / PAGE.height).toFixed(2)}% 0 0)` : "";
+    if (clip !== page.style.clipPath) page.style.clipPath = clip;
+  }
+  tag.place(radio.open || editor.open ? null : input.pointed?.name ?? null, input.pointed ? stage.project(input.pointed.at) : [0, 0], input.waiting);
+  if (radio.open) radio.place(stage.project(stage.props.above("radio")), drawer.open ? innerWidth - PANEL : innerWidth);
+}
+
+setUpTable().catch((error) => {
+  console.error(error);
+  document.body.append(
+    h("p", { class: "sin-gpu", role: "alert" }, "gpu" in navigator
+      ? "La mesa no pudo arrancar en esta placa de video. Actualizá el navegador o probá con otro."
+      : "La mesa necesita WebGPU y este navegador no lo tiene. Probá con Chrome, Edge o Safari 26."),
+  );
+});
+
+// Para probar desde la consola en desarrollo.
+if (import.meta.env.DEV) Object.assign(window, { truco: { get stage() { return stage; }, get game() { return game; }, HALF } });
