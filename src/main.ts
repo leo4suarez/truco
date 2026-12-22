@@ -7,7 +7,7 @@ import { HALF, standing, type BoardView, type Side } from "./app/rules.ts";
 import { PAGE_SIZE, RIBBON_REACH, SceneStore, arrangement, rearranged, type Arrangement, type Point } from "./app/scene-edits.ts";
 import { keepFresh } from "./app/fresh.ts";
 import { startPulse } from "./app/pulse.ts";
-import { SettingsStore, type Move } from "./app/settings.ts";
+import { DEFAULTS, PHONE_DEFAULTS, SettingsStore, type Move } from "./app/settings.ts";
 import { LocalHistoryStore, currentGame, type GameRecord } from "./app/storage.ts";
 import { TableAudio } from "./audio/audio.ts";
 import type { Body } from "./scene/board.ts";
@@ -19,6 +19,7 @@ import { corners, nearestAngle, type V3 } from "./scene/math.ts";
 import { Stage } from "./scene/stage.ts";
 import { COVER, PAGE } from "./scene/cover.ts";
 import { CARD, RADIO, lobbySpots, smallSpot, type PropId } from "./scene/props.ts";
+import { PHONE } from "./scene/device.ts";
 import { forms } from "./scene/styles.ts";
 import { TROPHY, TROPHY_HALF, TROPHY_LAMP } from "./scene/trophy.ts";
 import { BACK, FRAMES, FRAME_WALL, FRAME_Z, PENNANTS, PENNANT_RATIO, PENNANT_Z, UPRIGHT, WALL, framed, frameNear, hang, landmarks, lowest, unhang, type Landmark } from "./scene/wall.ts";
@@ -44,7 +45,11 @@ const CLOSE_UP = 0.9;
 const INK = 56;
 const LEARNED = "truco:aprendido:v1";
 
-const settings = new SettingsStore();
+/** Adentro del teléfono de `celular.html`: el lugar de esa página para el panel del editor, que así no tapa la escena. */
+const bench = import.meta.env.DEV && self !== top && new URLSearchParams(location.search).has("celular") ? parent.document.querySelector<HTMLElement>("#panel") : null;
+document.body.toggleAttribute("data-banco", !!bench);
+
+const settings = new SettingsStore(PHONE || bench ? PHONE_DEFAULTS : DEFAULTS);
 const scene = new SceneStore(import.meta.env.DEV);
 const history = new LocalHistoryStore();
 const audio = new TableAudio(settings);
@@ -62,9 +67,6 @@ const scenic = () => innerWidth > 900 && innerHeight > 600 && !upright();
 /** También en el teléfono parado: en la partida están la radio y el mazo, y la caja abre Estética. Acostado no hay lugar y quedan los botones. */
 const handy = () => scenic() || upright();
 document.body.toggleAttribute("data-parado", upright());
-/** Adentro del teléfono de `celular.html`: el lugar de esa página para el panel del editor, que así no tapa la escena. */
-const bench = import.meta.env.DEV && self !== top && new URLSearchParams(location.search).has("celular") ? parent.document.querySelector<HTMLElement>("#panel") : null;
-document.body.toggleAttribute("data-banco", !!bench);
 /** Con el dedo no hay lugar para acomodar la mesa: la del teléfono se arma desde la computadora. */
 const movable = () => scenic() || !!bench;
 /** En la computadora, con la ventana angosta como un teléfono: la recepción se acomoda en `celular.html`. */
@@ -620,10 +622,17 @@ function frame(response: number): void {
     const insets = { top: wide ? 40 : narrow ? edge : 66, right: side + panel, bottom: Math.max(22, unsafe("abajo")), left: side };
     // Más zoom es menos distancia, sin moverse del centro de la mesa.
     // Con el teléfono parado sobra alto y falta ancho: el margen que deja alejarse no se nota.
-    const near = narrow ? Math.max(zoom, Math.min(0.97, zoom * 1.22)) : zoom;
+    let near = narrow ? Math.max(zoom, Math.min(0.97, zoom * 1.22)) : zoom;
     const fit = boardShot(area, w, hgt, insets);
     const middle = [(area.x0 + area.x1) / 2, 0, (area.z0 + area.z1) / 2];
-    const shot = { ...fit, target: fit.target.map((v, i) => middle[i] + (v - middle[i]) / near) as typeof fit.target, distance: fit.distance / near };
+    const closer = (by: number) => ({ ...fit, target: fit.target.map((v, i) => middle[i] + (v - middle[i]) / by) as typeof fit.target, distance: fit.distance / by });
+    // El zoom de fábrica cede si por arriba o por abajo algo se iría de la pantalla. El elegido a mano, no.
+    const spills = (by: number) => {
+      const at = (y: number) => rim(closer(by), w / hgt, 1 - (y / hgt) * 2).z;
+      return at(insets.top) > area.z0 + 0.6 || at(hgt - insets.bottom / 2) < area.z1;
+    };
+    if (zoom === settings.factory.zoom) while (near > 1 && spills(near)) near = Math.max(1, near - 0.01);
+    const shot = closer(near);
     ground = seen(shot, w / hgt, free);
     const { z: back, half: reach } = rim(shot, w / hgt, 1 - (edge / hgt) * 2);
     roof = narrow ? aloft(layout, back, reach) : null;

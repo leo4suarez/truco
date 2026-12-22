@@ -67,7 +67,7 @@ mesa en *Estética*.
 
 **Estética.** Todo cambia en el momento, sobre la mesa que se ve al lado, y queda
 guardado: cinco mesas (nogal, tablones, nogal con mantel a los costados, mantel a cuadros y paño
-verde), zoom (80 % de fábrica), grano de película (20 %), una caja por lado o una grande al
+verde), zoom (80 % de fábrica; en el teléfono, 115 %), grano de película (20 %; en el teléfono, 10 %), una caja por lado o una grande al
 medio, tablero de a 15 o los 30 a la vista, y sonidos. Cada equipo tiene su desplegable, con
 doce cajas, cuatro fósforos y ocho colores de punta: el fuego arde de ese color. La caja del menú
 queda en el aire para verla de cerca y se gira arrastrándola. Con la caja grande la etiqueta es

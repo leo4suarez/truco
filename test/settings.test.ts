@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { AT_HOME, DEFAULTS, SettingsStore } from "../src/app/settings.ts";
+import { AT_HOME, DEFAULTS, PHONE_DEFAULTS, SettingsStore } from "../src/app/settings.ts";
 
 const saved = new Map<string, string>();
 Object.assign(globalThis, { localStorage: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) } });
@@ -11,6 +11,14 @@ test("sin nada guardado arranca con los valores de fábrica", () => {
   assert.deepEqual(value, DEFAULTS);
   assert.equal(value.zoom, 0.8);
   assert.equal(value.grain, 0.2);
+});
+
+test("en el teléfono cambian de fábrica sólo el zoom y el grano, y lo elegido manda", () => {
+  const { value } = new SettingsStore(PHONE_DEFAULTS);
+  assert.deepEqual(value, { ...DEFAULTS, zoom: 1.15, grain: 0.1 });
+  saved.set("truco:estetica:v2", JSON.stringify({ zoom: 0.92 }));
+  const { zoom, grain } = new SettingsStore(PHONE_DEFAULTS).value;
+  assert.deepEqual([zoom, grain], [0.92, 0.1]);
 });
 
 test("la caja y los fósforos de antes pasan a los dos equipos", () => {

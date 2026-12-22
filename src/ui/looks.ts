@@ -1,4 +1,4 @@
-import { DEFAULTS, ZOOM, type BoxId, type BoxMode, type HeadId, type Kit, type MatchId, type SettingsStore, type SoundPack, type TableId } from "../app/settings.ts";
+import { ZOOM, type BoxId, type BoxMode, type HeadId, type Kit, type MatchId, type SettingsStore, type SoundPack, type TableId } from "../app/settings.ts";
 import type { Side } from "../app/rules.ts";
 import type { Stage } from "../scene/stage.ts";
 import { BOXES, HEADS, MATCHES, headColor } from "../scene/styles.ts";
@@ -143,7 +143,7 @@ export function looksPanel(settings: SettingsStore, hooks: Hooks): Looks {
     max: ZOOM.max * 100,
     value: Math.round(v.zoom * 100),
     // Cerca del valor de fábrica se engancha solo.
-    snap: DEFAULTS.zoom * 100,
+    snap: Math.round(settings.factory.zoom * 100),
     onInput: (percent) => settings.set("zoom", percent / 100),
   });
   const grain = slider({ label: "Grano de película", min: 0, max: 100, value: Math.round(v.grain * 100), onInput: (percent) => settings.set("grain", percent / 100) });

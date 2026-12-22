@@ -67,6 +67,9 @@ export const DEFAULTS: Settings = {
   musicVolume: 0.6,
 };
 
+/** De fábrica en el teléfono: la mesa más cerca y menos grano, que en una pantalla chica se nota más. */
+export const PHONE_DEFAULTS: Settings = { ...DEFAULTS, zoom: 1.15, grain: 0.1 };
+
 const KEY = "truco:estetica:v2";
 const OLD_KEY = "truco:estetica:v1";
 
@@ -107,12 +110,15 @@ function chosen(): Partial<Settings> {
 }
 
 export class SettingsStore {
+  /** Lo que vale todo lo que la persona no tocó en este aparato. */
+  readonly factory: Settings;
   #chosen = chosen();
   #value: Settings;
   #listeners = new Set<(value: Settings, changed: keyof Settings) => void>();
 
-  constructor() {
-    this.#value = { ...DEFAULTS, ...this.#chosen };
+  constructor(factory: Settings = DEFAULTS) {
+    this.factory = factory;
+    this.#value = { ...factory, ...this.#chosen };
   }
 
   get value(): Readonly<Settings> {
