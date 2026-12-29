@@ -117,6 +117,14 @@ const reception = new Reception({
     audio.page();
     frame(1.2);
   },
+  shut: () => {
+    if (!stage) return;
+    // Vuelve por el mismo camino, desde donde esté.
+    stage.props.turn.target = 0;
+    if (reduced.matches) stage.props.turn.snap(0);
+    audio.page();
+    frame(1.2);
+  },
 });
 // La tapa se despega un poco al señalarla, y más al apretarla: ya la tiene la mano.
 for (const [event, amount] of [["pointerenter", 1], ["pointerdown", 1.9], ["pointerup", 1], ["pointerleave", 0], ["pointercancel", 0]] as const)
@@ -1030,7 +1038,8 @@ addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (input?.holding) input.cancel();
     else if (radio.open) radio.close();
-    else drawer.close();
+    else if (drawer.open) drawer.close();
+    else if (!game) reception.close(true);
     return;
   }
   const target = event.target as HTMLElement;
@@ -1051,7 +1060,7 @@ addEventListener("keydown", (event) => {
 
 // ------------------------------------------------------------------ mesa
 
-/** La tapa ya llegó atrás. */
+/** De qué lado se apoyó la tapa por última vez: `true`, atrás. */
 let landed = false;
 const pulse = import.meta.env.MODE === "celular" ? startPulse(() => stage?.pace ?? null) : null;
 keepFresh(() => !game && !drawer.open && !editor.open && !reception.open);
@@ -1067,8 +1076,8 @@ async function setUpTable(): Promise<void> {
       pulse?.(dt);
       input?.step(dt);
       audio.heat(s.fire.heat);
-      if (!landed && s.props.turn.value > 0.96) {
-        landed = true;
+      if (landed !== reception.open && Math.abs(s.props.turn.value - Number(reception.open)) < 0.04) {
+        landed = reception.open;
         if (!reduced.matches) audio.settle();
       }
     },

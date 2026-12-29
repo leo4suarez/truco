@@ -327,6 +327,11 @@ body[data-parado] .bar { padding-top: calc(12px + var(--arriba)); }
 .cover:focus-visible { outline: 6px solid var(--oro); outline-offset: 6px; }
 .setup h2 { color: #1f2c58; font: 400 46px/calc(var(--renglon) * 1.36) "Gochi Hand", "Cabin Variable", cursive; }
 .setup > * { height: calc(var(--renglon) * 2); }
+/* Volver, arriba a la izquierda de la hoja. Lo que se toca es bastante más grande que lo escrito. */
+.setup .back { position: absolute; left: 50px; top: 27px; display: flex; align-items: center; gap: 10px; height: auto; padding: 0; background: none; color: #1f2c58; font: 400 33px/36px "Gochi Hand", "Cabin Variable", cursive; transition: transform 160ms var(--ease-out), color 160ms ease; }
+.setup .back::after { content: ""; position: absolute; inset: -24px -40px -42px -44px; }
+.setup .back:active { transform: scale(0.97); }
+.flecha { width: 34px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .field { display: flex; align-items: flex-end; gap: 14px; font: inherit; }
 .field span { flex: none; color: #5d6480; font-size: 27px; }
 .field input {
@@ -379,6 +384,7 @@ body[data-parado] .bar { padding-top: calc(12px + var(--arriba)); }
   .setup .primary:hover { background: none; }
   .setup .primary:hover span { background-color: rgb(250 196 38 / 0.35); }
   .setup .past:hover { text-decoration-color: #c3301d; }
+  .setup .back:hover { background: none; color: #16224c; }
 }
 
 /* Estética abierta: el menú se va por donde vino y queda la caja en el aire. */

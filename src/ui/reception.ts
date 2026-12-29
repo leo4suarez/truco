@@ -1,6 +1,6 @@
 import type { GameSetup, Team } from "../app/game.ts";
 import type { Side, Target } from "../app/rules.ts";
-import { choice, h } from "./dom.ts";
+import { choice, h, svg } from "./dom.ts";
 
 const FALLBACK = ["Nosotros", "Ellos"] as const;
 const KEY = "truco:mesa:v2";
@@ -23,6 +23,8 @@ interface Hooks {
   history(opener: HTMLButtonElement): void;
   /** Se dio vuelta la tapa. */
   turn(): void;
+  /** Se la volvió a cerrar. */
+  shut(): void;
   /** Alguien escribió un nombre. */
   names(names: Names): void;
 }
@@ -78,11 +80,16 @@ export class Reception {
       },
     });
 
+    // Anotado con la misma lapicera, arriba de todo, donde se busca para volver.
+    const back = h("button", { type: "button", class: "back", "aria-label": "Volver al menú" }, svg("0 0 34 24", "flecha", '<path d="M31 11.500C22 10 13 10.800 4 12.500M12.500 4.500C9.800 7.800 7.200 10.400 4 12.500 7.600 14 10.600 16.400 13.500 20"/>') as unknown as HTMLElement, "Volver");
+    back.addEventListener("click", (event) => this.close(event.detail === 0));
+
     const past = h("button", { type: "button", class: "past" }, "Partidas anteriores");
     past.addEventListener("click", () => hooks.history(past));
     const form = (this.page = h(
       "form",
       { class: "setup", autocomplete: "off" },
+      back,
       h("h2", {}, "¿Quiénes juegan?"),
       ...this.#inputs.map((input, i) => h("label", { class: "field" }, h("span", {}, `Equipo ${i + 1}`), input)),
       target.el,
@@ -109,9 +116,18 @@ export class Reception {
     this.el = h("main", { class: "reception" }, h("h1", { class: "oculto" }, "Anotador de truco"), this.cover, form, this.#known);
   }
 
-  /** Ya se dio vuelta la tapa. Queda así hasta que se vuelva a abrir la página. */
+  /** Ya se dio vuelta la tapa. Queda así hasta que se la cierre o se vuelva a abrir la página. */
   get open(): boolean {
     return !this.page.inert;
+  }
+
+  /** De vuelta al menú. Lo escrito queda. Con el teclado, el foco pasa a la tapa. */
+  close(keyboard = false): void {
+    if (!this.open) return;
+    this.page.inert = true;
+    this.cover.hidden = false;
+    this.hooks.shut();
+    if (keyboard) this.cover.focus({ preventScroll: true });
   }
 
   get names(): Names {

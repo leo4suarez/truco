@@ -92,18 +92,18 @@ export interface BoxLook {
 const art = (name: string) => new URL(`../assets/cajas/${name}.webp`, import.meta.url).href;
 
 export const BOXES: Record<BoxId, BoxLook> = {
-  fragata: { name: "Fragata", side: lin("#dfe6e8"), striker: lin("#5a3340"), art: art("fragata") },
   patitos: { name: "Tres Patitos", side: lin("#d92f27"), striker: lin("#7d5440"), art: art("patitos"), wear: 0, coat: 1 },
+  fragata: { name: "Fragata", side: lin("#dfe6e8"), striker: lin("#5a3340"), art: art("fragata") },
+  ranchera: { name: "Ranchera", side: lin("#11529c"), striker: lin("#5a3324"), art: art("ranchera"), wear: 0 },
   parana: { name: "Paraná", side: lin("#dcc59d"), striker: lin("#4a2a20"), art: art("parana") },
-  estrellas: { name: "Three Stars", side: lin("#ecd676"), striker: lin("#2f1a16"), art: art("three-stars") },
-  labrador: { name: "Labrador", side: lin("#2733c0"), striker: lin("#191a2c"), art: art("perro"), wear: 0 },
+  rey: { name: "El Rey", side: lin("#efece2"), striker: lin("#4a2a24"), art: art("rey"), tall: true },
+  condor: { name: "Cóndor", side: lin("#eadfbf"), striker: lin("#5a2028"), art: art("condor") },
+  diablo: { name: "El Diablo", side: lin("#c91f29"), striker: lin("#2a1622"), art: art("diablo"), tall: true, shape: [1.155, 0.866] },
+  gallo: { name: "El Gallo", side: lin("#e4dacd"), striker: lin("#3a2622"), art: art("gallo"), tall: true, wear: 0.6 },
   yaguarete: { name: "Match Sticks", side: lin("#1f93a5"), striker: lin("#33211f"), art: art("match-sticks"), lacquer: art("match-sticks-laca") },
   felice: { name: "Felice", side: lin("#0c4a2c"), striker: lin("#8c5733"), art: art("felice"), wear: 0, coat: 1, lacquer: art("felice-laca") },
-  ranchera: { name: "Ranchera", side: lin("#11529c"), striker: lin("#5a3324"), art: art("ranchera"), wear: 0 },
-  gallo: { name: "El Gallo", side: lin("#e4dacd"), striker: lin("#3a2622"), art: art("gallo"), tall: true, wear: 0.6 },
-  rey: { name: "El Rey", side: lin("#efece2"), striker: lin("#4a2a24"), art: art("rey"), tall: true },
-  diablo: { name: "El Diablo", side: lin("#c91f29"), striker: lin("#2a1622"), art: art("diablo"), tall: true, shape: [1.155, 0.866] },
-  condor: { name: "Cóndor", side: lin("#eadfbf"), striker: lin("#5a2028"), art: art("condor") },
+  estrellas: { name: "Three Stars", side: lin("#ecd676"), striker: lin("#2f1a16"), art: art("three-stars") },
+  labrador: { name: "Labrador", side: lin("#4a0d1a"), striker: lin("#40231e"), art: art("perro"), wear: 0 },
 };
 
 /** La etiqueta entera, del tamaño de `LABEL`. Con laca van los píxeles sueltos: el alfa dice cuánto de mate, y un lienzo le comería color a la tinta. */

@@ -4,7 +4,8 @@ export const ROOM_IDS = ["bar", "saladillo"] as const;
 /** Dónde está la mesa: el bar, o el living de la casa de Saladillo. */
 export type RoomId = (typeof ROOM_IDS)[number];
 export type TableId = "nogal" | "rustica" | "nogal-mantel" | "mantel" | "pano" | "cuero";
-export const BOX_IDS = ["fragata", "patitos", "parana", "estrellas", "labrador", "yaguarete", "felice", "ranchera", "gallo", "rey", "diablo", "condor"] as const;
+/** En el orden en que se ofrecen. */
+export const BOX_IDS = ["patitos", "fragata", "ranchera", "parana", "rey", "condor", "diablo", "gallo", "yaguarete", "felice", "estrellas", "labrador"] as const;
 export type BoxId = (typeof BOX_IDS)[number];
 /** Color de la punta, que también es el del fuego. */
 export const HEAD_IDS = ["original", "rojo", "amarillo", "verde", "celeste", "azul", "violeta", "rosa"] as const;

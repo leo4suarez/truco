@@ -1,4 +1,4 @@
-import { ROOM_IDS, ZOOM, type BoxId, type BoxMode, type CounterId, type Deck, type DeckId, type HeadId, type Kit, type PadId, type RoomId, type SettingsStore, type SoundPack, type TableId } from "../app/settings.ts";
+import { BOX_IDS, ROOM_IDS, ZOOM, type BoxId, type BoxMode, type CounterId, type Deck, type DeckId, type HeadId, type Kit, type PadId, type RoomId, type SettingsStore, type SoundPack, type TableId } from "../app/settings.ts";
 import type { Side } from "../app/rules.ts";
 import type { Stage } from "../scene/stage.ts";
 import { DECKS } from "../scene/deck.ts";
@@ -174,7 +174,7 @@ function labelIcon(): { el: HTMLImageElement; paint: (id: BoxId) => void } {
 /** La caja del medio, que es una sola para los dos: la del primer equipo. */
 function middlePanel(settings: SettingsStore, onFront: (side: Side) => void): { el: HTMLDetailsElement; paint: () => void } {
   const label = labelIcon();
-  const box = choice({ name: "caja-medio", legend: "Caja del medio", hideLegend: true, className: "cards", value: settings.value.kits[0].box, options: keys(BOXES).map((id) => ({ value: id, label: BOXES[id].name, sample: boxSample(id) })), onPick: (id) => settings.dress(0, { box: id }) });
+  const box = choice({ name: "caja-medio", legend: "Caja del medio", hideLegend: true, className: "cards", value: settings.value.kits[0].box, options: BOX_IDS.map((id) => ({ value: id, label: BOXES[id].name, sample: boxSample(id) })), onPick: (id) => settings.dress(0, { box: id }) });
   const { el, summary } = fold("medio", h("span", { class: "que" }, label.el), "Caja del medio", box.el);
   el.addEventListener("toggle", () => el.open && onFront(0));
   return {
@@ -197,7 +197,7 @@ function kitPanel(side: Side, settings: SettingsStore, onFront: (side: Side) => 
     onFront(side);
     settings.dress(side, part);
   };
-  const box = choice({ name: `caja-${side}`, legend: "Caja", className: "cards", value: kit.box, options: keys(BOXES).map((id) => ({ value: id, label: BOXES[id].name, sample: boxSample(id) })), onPick: (id) => dress({ box: id }) });
+  const box = choice({ name: `caja-${side}`, legend: "Caja", className: "cards", value: kit.box, options: BOX_IDS.map((id) => ({ value: id, label: BOXES[id].name, sample: boxSample(id) })), onPick: (id) => dress({ box: id }) });
   const head = choice({ name: `punta-${side}`, legend: "Color de la punta y del fuego", className: "cards four", value: kit.head, options: keys(HEADS).map((id) => ({ value: id, label: HEADS[id].name, sample: headSample(id) })), onPick: (id) => dress({ head: id }) });
 
   const label = labelIcon();

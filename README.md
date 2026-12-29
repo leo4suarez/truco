@@ -41,7 +41,7 @@ en modo silencio, y corta la de otras aplicaciones. Con la radio apagada respeta
 
 **Recepción.** Una libreta cerrada sobre la mesa del bar. Al tocarla se da vuelta la tapa y
 en la hoja se cargan los nombres de los dos equipos y si es a 15 o a 30. Si quedó una partida a
-medias, se ofrece seguirla. En una computadora se maneja todo desde la escena: la radio abre la
+medias, se ofrece seguirla. *Volver*, arriba en la hoja, o `Esc` la cierran otra vez, sin perder lo escrito. En una computadora se maneja todo desde la escena: la radio abre la
 música, la caja de fósforos la estética y *Partidas anteriores* el historial. En el teléfono la
 caja también abre la estética, y arriba quedan los botones de música e historial.
 
@@ -143,7 +143,7 @@ cumpla y crearla en `src/main.ts` en lugar de `LocalHistoryStore`.
 - `src/scene/board.ts` — cada fósforo es un cuerpo: sale de la caja, vuela, rebota, se
   acomoda y se quema. `layout.ts` dice dónde va cada cosa.
 - `src/scene/styles.ts` — cajas, puntas y el color de cada fuego. Para sumar
-  uno alcanza con una entrada acá y su nombre en `src/app/settings.ts`. `wear` es cuánto se gastó
+  uno alcanza con una entrada acá y su nombre en `src/app/settings.ts`, que también dice en qué orden se ofrecen. `wear` es cuánto se gastó
   una caja y `lacquer`, la lámina con las partes que llevan laca. El logo y la hoja de Tres
   Patitos están en vectores al lado de su etiqueta.
 - `src/scene/bar.ts` — el bar, en geometría de verdad y en una sola malla armada con
