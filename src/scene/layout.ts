@@ -4,6 +4,7 @@
 import type { BoardView, Side } from "../app/rules.ts";
 import type { BoxMode } from "../app/settings.ts";
 import { ASHTRAY } from "./ashtray.ts";
+import { BOWL } from "./beans.ts";
 import { seeded } from "./math.ts";
 
 export const MATCH_LENGTH = 4.4;
@@ -52,9 +53,12 @@ export interface Spot {
   yaw: number;
 }
 
+/** De dónde sale lo que se anota: una caja por lado, una grande en el medio, o la cazuela de porotos. */
+export type Source = BoxMode | "cazuela";
+
 export interface Layout {
   view: BoardView;
-  boxMode: BoxMode;
+  source: Source;
   /** La caja de cada equipo. */
   forms: Forms;
   area: Rect;
@@ -63,26 +67,31 @@ export interface Layout {
   /** Franja donde se escribe el tanto con tiza, abajo del listón. */
   states: [Rect, Rect];
   slots: [Slot[], Slot[]];
-  boxes: [BoxPose, BoxPose, BoxPose];
+  /** Las dos chicas, la grande y la cazuela. Cuáles se usan lo dice `source`. */
+  boxes: [BoxPose, BoxPose, BoxPose, BoxPose];
   /** La radio de canto a la izquierda y el mazo a la derecha. En el teléfono parado van arriba, por encima de los listones. */
   radio: Spot | null;
   deck: Spot | null;
+  /** Cuánto mide el mazo de punta a punta: suelto, o con su caja abierta. */
+  deckLong: number;
   /** El cenicero, donde caen los fósforos que se deshacen: al pie de la línea del medio, o a un costado si ahí va la caja grande. */
   ashtray: Spot;
   /** Líneas de tiza: la del medio y, de a 30, la que separa malas de buenas en cada lado. */
   lines: [number, number, number, number][];
 }
 
-/** Lo que ocupan el mazo y la radio arriba de los listones, en el teléfono parado. */
-const ROOF = 11.4;
+/** El aire que se les deja al mazo y a la radio arriba de los listones, en el teléfono parado. */
+const ROOF = 1.9;
+/** El largo de un mazo suelto. */
+const LOOSE = 9.5;
 
 /**
  * En el teléfono sobra alto: el mazo y la radio van contra el borde de arriba de la pantalla, el mazo al medio.
  * `far` es la mesa que se ve más al fondo y `half` hasta dónde llega a los costados. Si no sobra, quedan pegados a los listones.
  */
-export function aloft({ radio, deck }: Layout, far: number, half: number): { radio: Spot; deck: Spot } | null {
+export function aloft({ radio, deck, deckLong }: Layout, far: number, half: number): { radio: Spot; deck: Spot } | null {
   if (!radio || !deck) return null;
-  const up = Math.min(deck.z, far + 6.2) - deck.z;
+  const up = Math.min(deck.z, far + deckLong / 2 + 1.45) - deck.z;
   return { deck: { ...deck, z: deck.z + up }, radio: { ...radio, x: Math.max(8.6, half - 6.7), z: radio.z + up } };
 }
 
@@ -118,11 +127,26 @@ function square(cx: number, cz: number, seed: number): Slot[] {
   });
 }
 
+/**
+ * Los mismos cinco, con porotos: como en un dado. Las esquinas dan la vuelta en el mismo orden y el último va al medio.
+ * Las esquinas quedan atravesadas a la diagonal: así entran bien juntos sin tocarse, y cada cinco se lee de un vistazo.
+ */
+function five(cx: number, cz: number, seed: number): Slot[] {
+  const s = 1.34;
+  return [[-s, -s], [s, -s], [s, s], [-s, s], [0, 0]].map(([x, z], i) => {
+    const random = seeded(seed * 37 + i * 11 + 5);
+    const over = random() > 0.5 ? Math.PI : 0;
+    const yaw = i < 4 ? heading(-z, x) + over + (random() - 0.5) * 0.95 : (random() - 0.5) * Math.PI * 2;
+    return { x: cx + x + (random() - 0.5) * 0.2, z: cz + z + (random() - 0.5) * 0.2, yaw };
+  });
+}
+
 export const BOX = { length: 5.4, width: 3.6, height: 1.5 };
 /** Apaisada como la etiqueta: la bandeja sale por el costado. */
 export const BIG_BOX = { length: 8.1, width: 5.4, height: 2.2 };
 
 export type BoxSize = typeof BOX;
+export const BOWL_SIZE: BoxSize = { length: 2 * BOWL.radius, width: 2 * BOWL.radius, height: BOWL.height };
 export const sized = (box: BoxSize, [length, width]: Shape): BoxSize => ({ length: box.length * length, width: box.width * width, height: box.height });
 
 /** Lo que asoma la bandeja, entreabierta como queda en la partida. */
@@ -133,17 +157,32 @@ function upright(pose: BoxPose, size: BoxSize, base: number): BoxPose {
   return { ...pose, z: pose.z + (base - size.length) / 2, yaw: Math.PI / 2 + pose.yaw, opens: 1 };
 }
 
-/** Cajas guardadas fuera de cuadro. */
-const AWAY = (x: number, z: number): BoxPose => ({ x, y: 0, z, yaw: 0, roll: 0, opens: 1 });
+/** La caja que no se usa: dónde espera lo decide `wing`. */
+const SPARE: BoxPose = { x: 0, y: 0, z: 0, yaw: 0, roll: 0, opens: 1 };
+
+/** Donde espera, ya sin verse, lo que está en una sola de las dos escenas: siempre detrás de quien mira. */
+export const BACKSTAGE = 400;
+
+/**
+ * Por dónde entra y sale lo que no va en las dos escenas: derecho hacia su costado, o hacia quien mira si está adelante
+ * y al medio. Así nada cruza la mesa. Por el fondo no: de vuelta la cámara baja mirando para ahí. `side` obliga a un costado.
+ */
+export function wing({ x, z }: { x: number; z: number }, aspect: number, zoom = 1, side?: 1 | -1): { x: number; z: number } {
+  const out = 1 / Math.min(1, zoom);
+  if (!side && z > 0 && Math.abs(x) < 12) return { x, z: (aspect < 0.8 ? 50 : 38) * out };
+  return { x: (side ?? (x > 0 ? 1 : -1)) * Math.max(34, 30 * aspect) * out, z };
+}
 
 /**
  * Cada equipo lleva una sola columna: los cuadrados se apilan de arriba hacia abajo, nunca al costado.
  * De a 15 son tres; de a 30, seis, con la raya que separa malas de buenas a la mitad.
  * `narrow`, para el teléfono parado: columnas juntas y las cajas abajo, que a los costados no hay lugar.
- * `props` hace lugar para la radio y el mazo, que en pantallas grandes y en el teléfono parado reemplazan a los botones.
+ * `props` hace lugar para la radio y el mazo, que en pantallas grandes y en el teléfono parado reemplazan a los botones; `deckLong` es lo que mide el mazo.
  */
-export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, forms: Forms = [COMMON, COMMON], props = false): Layout {
-  const center = boxMode === "centro";
+export function createLayout(view: BoardView, source: Source, narrow = false, forms: Forms = [COMMON, COMMON], props = false, deckLong = LOOSE): Layout {
+  const bowl = source === "cazuela";
+  const center = source !== "lados";
+  if (bowl) forms = [COMMON, COMMON];
   const big = view === 30;
   // La caja grande, abierta, ocupa el medio: las columnas le hacen lugar.
   const column = narrow ? 7.4 : big ? 13 : center ? 10.4 : 8.2;
@@ -158,7 +197,7 @@ export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, 
   const last = rows[rows.length - 1];
   const bottom = last + HALF_SIDE + 0.5;
   // Las cajas van bien separadas de los fósforos que cuentan: las dos chicas a los costados, la grande más abajo.
-  const base = center ? BIG_BOX : BOX;
+  const base = bowl ? BOWL_SIZE : center ? BIG_BOX : BOX;
   const deep = base.width / 2;
   const sizes = forms.map((form) => sized(base, form.shape));
   const used = center ? [0] : [0, 1];
@@ -167,13 +206,12 @@ export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, 
   const taller = narrow ? Math.max(0, ...used.map((i) => (forms[i].tall ? sizes[i].length * (1 + TRAY) - base.width - 1.2 : 0))) : 0;
   const boxZ = narrow ? bottom + 2 + deep + taller : center ? last + (big ? 1.6 : 2.1) : last - (big ? 1.6 : 0.8);
   const half = narrow || center ? Math.max(column + 7.4 * scale, narrow ? 0 : column + HALF_SIDE + 8.8) : boxX + 3;
-  const over = top - 0.6 - 4.75;
+  const over = top - 0.6 - deckLong / 2;
   const aside = big ? 1 : -3.1;
   const divide = big ? (rows[2] + rows[3]) / 2 : 0;
   const reach = HALF_SIDE + 1.1;
-  const stack = (x: number, seed: number) => rows.flatMap((z, i) => square(x, z, seed + i));
+  const stack = (x: number, seed: number) => rows.flatMap((z, i) => (bowl ? five : square)(x, z, seed + i));
   const strip = (x: number): Rect => ({ x0: x - 5 * scale, x1: x + 5 * scale, z0: state - 0.85 * scale, z1: state + 0.85 * scale });
-  const away = half + 90;
   const ashtray: Spot = {
     x: !center ? 0 : narrow ? 9.4 : half - 3.9, y: 0, yaw: 0.3,
     z: narrow ? boxZ - (center ? 0.3 : 0.6) : center ? boxZ - 0.4 : bottom - ASHTRAY.radius - 0.2,
@@ -182,24 +220,27 @@ export function createLayout(view: BoardView, boxMode: BoxMode, narrow = false, 
   const place = (pose: BoxPose, i: number) => (forms[i].tall ? upright(pose, sizes[i], base.width) : pose);
   return {
     view,
-    boxMode,
+    source,
     forms,
-    area: { x0: -half, z0: narrow && props ? top - ROOF : top, x1: half, z1: center || narrow ? Math.max(boxZ + deep + 0.5, ashtray.z + ASHTRAY.radius + 0.3) : bottom },
+    area: { x0: -half, z0: narrow && props ? top - ROOF - deckLong : top, x1: half, z1: center || narrow ? Math.max(boxZ + deep + 0.5, ashtray.z + ASHTRAY.radius + 0.3) : bottom },
     names: [{ x: -column, z: ribbon, scale }, { x: column, z: ribbon, scale }],
     states: [strip(-column), strip(column)],
     slots: [stack(-column, 1), stack(column, 11)],
-    boxes: center
-      ? [AWAY(-away, 6), AWAY(away, 6), place({ x: forms[0].tall ? 0 : -1.35, y: 0, z: boxZ, yaw: 0.025, roll: 0, opens: 1 }, 0)]
+    boxes: bowl
+      ? [SPARE, SPARE, SPARE, { ...SPARE, z: boxZ, yaw: 0.4 }]
+      : center
+      ? [SPARE, SPARE, place({ x: forms[0].tall ? 0 : -1.35, y: 0, z: boxZ, yaw: 0.025, roll: 0, opens: 1 }, 0), SPARE]
       : [
           place({ x: -boxX, y: 0, z: boxZ, yaw: 0.06, roll: 0, opens: 1 }, 0),
           place({ x: boxX, y: 0, z: boxZ, yaw: -0.05, roll: 0, opens: -1 }, 1),
-          AWAY(0, 58),
+          SPARE, SPARE,
         ],
     radio: !props ? null : narrow ? { x: 8.6, y: 0, z: over + 0.2, yaw: -0.09 } : { x: 1.7 - half, y: 0, z: aside, yaw: Math.PI / 2 - 0.05 },
-    deck: !props ? null : narrow ? { x: 0, y: 0, z: over, yaw: -0.04 } : { x: half - 3.7, y: 0, z: aside, yaw: -0.07 },
+    deck: !props ? null : narrow ? { x: 0, y: 0, z: over, yaw: -0.04 } : { x: half - 3.7, y: 0, z: aside - (deckLong - LOOSE) / 2, yaw: -0.07 },
+    deckLong,
     ashtray,
     lines: [
-      [0, top + 1, 0, center && !narrow ? boxZ - (forms[0].tall ? sizes[0].length * (1 + TRAY) - deep + 1.2 : 4) : center ? bottom - 0.6 : Math.min(bottom - 0.6, foot)],
+      [0, top + 1, 0, center && !narrow ? boxZ - (bowl ? deep + 1 : forms[0].tall ? sizes[0].length * (1 + TRAY) - deep + 1.2 : 4) : center ? bottom - 0.6 : Math.min(bottom - 0.6, foot)],
       [-column - reach, divide, -column + reach, divide],
       [column - reach, divide, column + reach, divide],
     ],
@@ -224,13 +265,28 @@ export const lobbyMatches = (aspect: number): Slot[] => {
   ];
 };
 
+/** Los porotos sueltos van en los mismos lugares que los fósforos, que se pueden cruzar; éstos no, así que se abren. */
+export const scattered = (matches: readonly Slot[]): Slot[] => {
+  const spots: Slot[] = [];
+  matches.forEach(({ x, z, yaw }, i) => {
+    for (const [dx, dz] of i % 2 ? [[-1.2, 0.1], [1.2, -0.7]] : [[0, -0.5]]) {
+      const at = { x: x + dx, z: z + dz, yaw: yaw * 2.3 + dx * 1.4 };
+      for (let turn = 0; turn < 12; turn++) {
+        const near = spots.find((s) => Math.hypot(s.x - at.x, s.z - at.z) < 2.15);
+        if (!near) break;
+        const far = Math.hypot(at.x - near.x, at.z - near.z) || 1;
+        at.x = near.x + ((at.x - near.x) / far) * 2.25;
+        at.z = near.z + ((at.z - near.z) / far) * 2.25;
+      }
+      spots.push(at);
+    }
+  });
+  return spots;
+};
+
 /** Bodegón de la recepción: la caja abierta abajo al medio y unos fósforos sueltos alrededor. */
 export const LOBBY = {
-  boxes: [
-    { x: -0.9, y: 0, z: 4.6, yaw: 0.2, roll: 0, opens: 1 },
-    { x: 34, y: 0, z: 2, yaw: 0, roll: 0, opens: -1 },
-    { x: 0, y: 0, z: 58, yaw: 0, roll: 0, opens: 1 },
-  ] as [BoxPose, BoxPose, BoxPose],
+  box: { x: -0.9, y: 0, z: 4.6, yaw: 0.2, roll: 0, opens: 1 } as BoxPose,
   matches: [
     { x: 6.7, z: 5.8, yaw: 0.5 },
     { x: 8.1, z: 4.2, yaw: 2.3 },

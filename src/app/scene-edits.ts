@@ -1,5 +1,6 @@
 import { FRAMES, FRAME_WALL, PENNANTS, WALL, lowest, type FrameId } from "../scene/wall.ts";
 import type { ClubId } from "../scene/pennants.ts";
+import type { RoomId } from "./settings.ts";
 
 export type Point = [number, number];
 
@@ -8,6 +9,7 @@ export interface Note {
   id: string;
   text: string;
   screen: "recepcion" | "partida";
+  room: RoomId;
   /** Lo que tiene más cerca: "el banderín de Boca", "la puerta". */
   near: string;
   /** Lugar en la escena 3D. */
@@ -18,9 +20,9 @@ export interface Note {
   created: string;
 }
 
-/** Cómo está puesta la recepción. */
+/** Cómo está puesta la recepción de un ambiente. En Saladillo no hay banderines ni cuadros para mover. */
 export interface Arrangement {
-  /** 1 es como viene de fábrica. */
+  /** En el bar, la luz ambiente y las bombillas de la pared; en Saladillo, la del día y la cálida de la casa. */
   light: { ambient: number; lamps: number };
   /** Sólo los que se movieron. */
   pennants: Partial<Record<ClubId, Point>>;
@@ -30,9 +32,14 @@ export interface Arrangement {
 }
 
 /** Lo de afuera es la computadora; el teléfono parado, donde entra otra porción de la pared, lleva lo suyo. */
-export interface SceneEdits extends Arrangement {
+interface Place extends Arrangement {
   /** `null` hasta que se lo acomoda: mientras tanto, la pared y las luces son las de la computadora. */
   phone: Arrangement | null;
+}
+
+/** Lo de afuera es el bar, que estuvo primero. */
+export interface SceneEdits extends Place {
+  saladillo: Place;
   /** Cuánto se corrió cada listón de la partida desde su lugar. */
   ribbons: [Point, Point];
   notes: Note[];
@@ -40,23 +47,38 @@ export interface SceneEdits extends Arrangement {
 
 export const MAX_LIGHT = 2;
 export const RIBBON_REACH = { x: 7, z0: -1.6, z1: 7 };
-/** Más chica no se lee; más grande no entra en la pantalla. */
-export const PAGE_SIZE = { min: 0.7, max: 1.2, phone: 1.1 };
+/** Más chica no se lee; más grande no entra en la pantalla. En el living del teléfono arranca chica, para dejar ver la chimenea: puede crecer más. */
+const PAGE_SIZE = { min: 0.7, max: 1.2, phone: 1.1, living: 1.9 };
+export const pageRange = (room: RoomId, onPhone: boolean): Point => [PAGE_SIZE.min, onPhone ? (room === "bar" ? PAGE_SIZE.phone : PAGE_SIZE.living) : PAGE_SIZE.max];
 const DESK_REACH = 80;
 export const MAX_NOTE = 600;
 
-const asBuilt = (): Arrangement => ({ light: { ambient: 1, lamps: 1 }, pennants: {}, frames: {}, desk: { radio: [0, 0], box: [0, 0], pad: [0, 0], page: 1 } });
-export const untouched = (): SceneEdits => ({ ...asBuilt(), phone: null, ribbons: [[0, 0], [0, 0]], notes: [] });
+/** La luz de fábrica: Saladillo es de día, con la casa apagada. */
+export const factoryLight = (room: RoomId): Arrangement["light"] => ({ ambient: 1, lamps: room === "bar" ? 1 : 0 });
+const asBuilt = (room: RoomId): Place => ({ light: factoryLight(room), pennants: {}, frames: {}, desk: { radio: [0, 0], box: [0, 0], pad: [0, 0], page: 1 }, phone: null });
+export const untouched = (): SceneEdits => ({ ...asBuilt("bar"), saladillo: asBuilt("saladillo"), ribbons: [[0, 0], [0, 0]], notes: [] });
 
-/** Cómo va la recepción en esa pantalla. */
-export function arrangement({ light, pennants, frames, desk, phone }: SceneEdits, onPhone: boolean): Arrangement {
+const placeOf = (value: SceneEdits, room: RoomId): Place => (room === "bar" ? value : value.saladillo);
+
+/** Cómo va la recepción de ese ambiente en esa pantalla. */
+export function arrangement(value: SceneEdits, onPhone: boolean, room: RoomId = "bar"): Arrangement {
+  const { light, pennants, frames, desk, phone } = placeOf(value, room);
   if (!onPhone) return { light, pennants, frames, desk };
-  return phone ?? { light, pennants, frames, desk: asBuilt().desk };
+  return phone ?? { light, pennants, frames, desk: asBuilt(room).desk };
 }
 
+const inPlace = (value: SceneEdits, room: RoomId, patch: Partial<Place>): Partial<SceneEdits> =>
+  room === "bar" ? patch : { saladillo: { ...value.saladillo, ...patch } };
+
 /** Un cambio en esa pantalla. El primero en el teléfono se lleva una copia de todo: desde ahí ya no sigue a la computadora. */
-export const rearranged = (value: SceneEdits, onPhone: boolean, patch: Partial<Arrangement>): Partial<SceneEdits> =>
-  onPhone ? { phone: { ...arrangement(value, true), ...patch } } : patch;
+export const rearranged = (value: SceneEdits, onPhone: boolean, patch: Partial<Arrangement>, room: RoomId = "bar"): Partial<SceneEdits> =>
+  inPlace(value, room, onPhone ? { phone: { ...arrangement(value, true, room), ...patch } } : patch);
+
+/** Lo de ese ambiente en esa pantalla como está en `from`, sin tocar nada más de `value`. */
+export function restored(value: SceneEdits, from: SceneEdits, onPhone: boolean, room: RoomId): Partial<SceneEdits> {
+  const { phone, light, pennants, frames, desk } = placeOf(from, room);
+  return inPlace(value, room, onPhone ? { phone } : { light, pennants, frames, desk });
+}
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
 const within = (value: unknown, low: number, high: number, fallback: number): number =>
@@ -64,8 +86,9 @@ const within = (value: unknown, low: number, high: number, fallback: number): nu
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const words = (value: unknown, limit: number): string => (typeof value === "string" ? value.trim().slice(0, limit) : "");
 
-function parseArrangement(from: Record<string, unknown>): Arrangement {
+function parseArrangement(from: Record<string, unknown>, room: RoomId, onPhone: boolean): Arrangement {
   const light = record(from.light);
+  const factory = factoryLight(room);
   const pennants: Arrangement["pennants"] = {};
   for (const { id, x, y } of PENNANTS) {
     const at = list(record(from.pennants)[id]);
@@ -85,12 +108,17 @@ function parseArrangement(from: Record<string, unknown>): Arrangement {
     return [within(x, -DESK_REACH, DESK_REACH, 0), within(z, -DESK_REACH, DESK_REACH, 0)];
   };
   return {
-    light: { ambient: within(light.ambient, 0, MAX_LIGHT, 1), lamps: within(light.lamps, 0, MAX_LIGHT, 1) },
+    light: { ambient: within(light.ambient, 0, MAX_LIGHT, factory.ambient), lamps: within(light.lamps, 0, MAX_LIGHT, factory.lamps) },
     pennants,
     frames,
-    desk: { radio: moved(desk.radio), box: moved(desk.box), pad: moved(desk.pad), page: within(desk.page, PAGE_SIZE.min, PAGE_SIZE.max, 1) },
+    desk: { radio: moved(desk.radio), box: moved(desk.box), pad: moved(desk.pad), page: within(desk.page, PAGE_SIZE.min, Math.max(PAGE_SIZE.max, pageRange(room, onPhone)[1]), 1) },
   };
 }
+
+const parsePlace = (from: Record<string, unknown>, room: RoomId): Place => ({
+  ...parseArrangement(from, room, false),
+  phone: from.phone && typeof from.phone === "object" ? parseArrangement(record(from.phone), room, true) : null,
+});
 
 /** Lee lo guardado sin confiar en que esté completo ni en rango. */
 export function parseEdits(raw: unknown): SceneEdits {
@@ -110,6 +138,7 @@ export function parseEdits(raw: unknown): SceneEdits {
       id: words(n.id, 60) || `${words(n.created, 40)}-${text.length}`,
       text,
       screen: n.screen === "partida" ? "partida" : "recepcion",
+      room: n.room === "saladillo" ? "saladillo" : "bar",
       near: words(n.near, 80),
       point: [within(x, -200, 200, 0), within(y, -200, 200, 0), within(z, -200, 200, 0)],
       at: [within(px, 0, 1, 0.5), within(py, 0, 1, 0.5)],
@@ -118,8 +147,8 @@ export function parseEdits(raw: unknown): SceneEdits {
     }];
   });
   return {
-    ...parseArrangement(from),
-    phone: from.phone && typeof from.phone === "object" ? parseArrangement(record(from.phone)) : null,
+    ...parsePlace(from, "bar"),
+    saladillo: parsePlace(record(from.saladillo), "saladillo"),
     ribbons: [ribbon(0), ribbon(1)],
     notes,
   };

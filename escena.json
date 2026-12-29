@@ -183,6 +183,30 @@
       "page": 0.89
     }
   },
+  "saladillo": {
+    "light": {
+      "ambient": 0.47,
+      "lamps": 0.98
+    },
+    "pennants": {},
+    "frames": {},
+    "desk": {
+      "radio": [
+        0.48,
+        -7.97
+      ],
+      "box": [
+        11.72,
+        -11.41
+      ],
+      "pad": [
+        -14.36,
+        3.16
+      ],
+      "page": 1
+    },
+    "phone": null
+  },
   "ribbons": [
     [
       -0.05,

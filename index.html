@@ -4,17 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Anotador de truco</title>
-<meta name="description" content="Anotá tus partidas de truco con fósforos, a 15 o a 30, sobre una mesa en 3D.">
+<meta name="description" content="Anotá tus partidas de truco con fósforos o con porotos, a 15 o a 30, sobre una mesa en 3D.">
 <meta name="theme-color" content="#120c08">
 <!--
-Agregada a la pantalla de inicio se abre sola, sin la barra del navegador. Sin `apple-mobile-web-app-status-bar-style`
-a propósito: con `black-translucent` el iPhone calcula la página más corta que la pantalla, tanto como mide la barra de
-la hora, y deja abajo una franja donde no se puede dibujar (https://bugs.webkit.org/show_bug.cgi?id=313800). Sin él,
-esa franja queda atrás de la hora. El teléfono lo decide al agregar el ícono: para que cambie hay que agregarlo de nuevo.
+Agregada a la pantalla de inicio se abre sola, sin la barra del navegador, y con `black-translucent` la mesa llega atrás
+de la hora. El iPhone la abre más corta que la pantalla, tanto como mide la barra de la hora: que la página pida `100vh`
+(en `style.css`) hace que la estire hasta abajo. El teléfono lee esta etiqueta al agregar el ícono: para que cambie hay
+que borrarlo y agregarlo de nuevo.
 -->
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/iconos/icono-180.png">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Truco">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a1a10'/%3E%3Cg stroke='%23e6c795' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M8 9v15M10 8h14M24 10v14M9 24.500h14M11 22 21 12'/%3E%3C/g%3E%3Cg fill='%23c8351f'%3E%3Ccircle cx='8' cy='8.500' r='2.500'/%3E%3Ccircle cx='24' cy='24' r='2.500'/%3E%3C/g%3E%3C/svg%3E">
 </head>

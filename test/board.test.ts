@@ -192,6 +192,15 @@ for (const view of [15, 30] as const)
         assert.ok(radio.x + set.hx < 17, "la radio entra a lo ancho");
       }
       assert.equal(aloft(plain, -30, 17), null);
+      // En su caja es más largo: baja del borde lo que hace falta, sin llegar a los listones.
+      const [width, length] = [5.43, 10.69];
+      const boxed = createLayout(view, mode, true, undefined, true, length);
+      for (const far of [boxed.area.z0, boxed.area.z0 - 14]) {
+        const { deck, radio } = aloft(boxed, far, 17)!;
+        const card = shade(deck.yaw, width, length);
+        assert.ok(deck.z - card.hz > far - 1.2 && deck.z + card.hz < Math.min(...busy(boxed).map((r) => r.z0)));
+        assert.ok(radio.x - shade(radio.yaw, 9.6, 2.5).hx > card.hx);
+      }
     });
 
 /** Adentro del cenicero: ninguna punta pasa la pared ni toca la madera. */

@@ -8,6 +8,7 @@
 import type { Side } from "../app/rules.ts";
 import type { Body } from "./board.ts";
 import type { Movable } from "./boxes.ts";
+import { livingReach, type Reach } from "./orbit.ts";
 import type { P, Pull } from "./cloth.ts";
 import type { V3 } from "./math.ts";
 import type { PropId } from "./props.ts";
@@ -15,6 +16,10 @@ import type { Stage } from "./stage.ts";
 
 const SLOP = 6;
 const HAND = 2.3;
+/** Para girar la escena hay que correrse más: un toque con el dedo temblando tiene que seguir anotando. */
+const TURN_SLOP = { fine: 7, touch: 13 };
+/** Lo que acerca cada paso de la rueda, y lo que se acerca de más al pellizcar en el panel táctil. */
+const WHEEL = { step: 0.0011, pinch: 0.011 };
 /** Cuánto hay que mantener apretada una cosa para levantarla. Más corto, en las cajas, se confunde con sacar un fósforo. */
 const LIFT = 340;
 /** Un clic lento: la cosa llegó a levantarse, pero no se la quiso mover. */
@@ -24,15 +29,16 @@ const SPIN = 0.0042;
 /** Radianes por segundo a los que gira lo que se levantó, y qué tan rápido arranca y frena. */
 const WHIRL = 1.9;
 const EASE = 8;
-/** Lugar de la radio, del mazo y del cenicero en `stage.things`, después de las tres cajas. */
+/** Lugar de la radio, del mazo y del cenicero en `stage.things`, después de las tres cajas. La cazuela, que para lo demás es una caja, va última. */
 const THINGS: Partial<Record<PropId, number>> = { radio: 3, mazo: 4, cenicero: 5 };
+const BOWL_THING = 6;
 
 export interface TableActions {
   add(side: Side, body?: Body): void;
   /** `tray`: se lo soltó en el cenicero, y no en la caja. */
   remove(side: Side, tray?: boolean): void;
   transfer(from: Side, body: Body): void;
-  /** Clic en la caja del medio: no se sabe para qué lado va. */
+  /** Clic en la caja del medio, o en la cazuela: no se sabe para qué lado va. */
   askSide(): void;
   /** El mantel quedó en otro lado. */
   cloth(index: number, to: Pull): void;
@@ -56,6 +62,8 @@ export interface TableActions {
   /** Mantener apretada la caja abre el editor. */
   readonly editable: boolean;
   readonly locked: boolean;
+  /** Se puede girar la escena arrastrando donde no hay nada. */
+  readonly orbit: boolean;
 }
 
 /** Lo que hay debajo del puntero. */
@@ -119,7 +127,7 @@ interface Carry {
   spin: number;
 }
 
-const thingOf = ({ box, prop }: { box: number; prop: PropId | null }): number => (prop ? THINGS[prop] ?? -1 : box);
+const thingOf = ({ box, prop }: { box: number; prop: PropId | null }): number => (prop ? THINGS[prop] ?? -1 : box === 3 ? BOWL_THING : box);
 
 export class TableInput {
   /** Con la partida en juego: se anota. Sin partida sólo se puede mover el mantel. */
@@ -131,6 +139,9 @@ export class TableInput {
   #lifting = 0;
   #pull: [number, number] = [0, 0];
   #press: Press | null = null;
+  /** Los dedos que están girando la escena, y cuándo se movió el último. */
+  #fingers = new Map<number, { x: number; y: number }>();
+  #stirred = 0;
   /** Reloj de lo que se mantiene apretado para editar la escena. */
   #hold = 0;
   /** Lo señalado que tiene nombre, y dónde escribirlo. */
@@ -145,7 +156,17 @@ export class TableInput {
     canvas.addEventListener("pointerdown", (e) => this.#down(e));
     canvas.addEventListener("pointermove", (e) => this.#move(e));
     canvas.addEventListener("pointerup", (e) => this.#up(e));
-    canvas.addEventListener("pointercancel", () => this.cancel());
+    canvas.addEventListener("pointercancel", (e) => {
+      this.#lose(e.pointerId);
+      this.cancel();
+    });
+    canvas.addEventListener("wheel", (e) => {
+      if (!this.actions.orbit) return;
+      e.preventDefault();
+      stage.camera.orbit.closer(-e.deltaY * (e.deltaMode ? 16 : 1) * (e.ctrlKey ? WHEEL.pinch : WHEEL.step), this.#reach);
+      stage.wake();
+    }, { passive: false });
+    canvas.addEventListener("contextmenu", (e) => this.actions.orbit && e.preventDefault());
     canvas.addEventListener("pointerleave", () => {
       this.#pointer.inside = false;
       if (!this.#press) {
@@ -298,6 +319,84 @@ export class TableInput {
     return moved || turned;
   }
 
+  /** Se está girando la escena. */
+  get turning(): boolean {
+    return this.#fingers.size > 0;
+  }
+
+  get #reach(): Reach {
+    const { aspect, fov } = this.stage.camera;
+    return livingReach(aspect, fov.target);
+  }
+
+  /** Ese dedo empieza a girar la escena, o a pellizcarla si ya había otro. */
+  #spinFrom(e: PointerEvent): void {
+    if (!this.#fingers.size) this.stage.camera.orbit.grab();
+    this.#fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.#stirred = e.timeStamp;
+    this.stage.camera.swayX.target = this.stage.camera.swayY.target = 0;
+    this.stage.wake();
+  }
+
+  #spinTo(e: PointerEvent): boolean {
+    const finger = this.#fingers.get(e.pointerId);
+    if (!finger) return false;
+    const { camera, canvas } = this.stage;
+    const spread = () => {
+      const [a, b] = [...this.#fingers.values()];
+      return b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+    };
+    const [dx, dy, before] = [e.clientX - finger.x, e.clientY - finger.y, spread()];
+    [finger.x, finger.y] = [e.clientX, e.clientY];
+    const dt = Math.max(0.001, (e.timeStamp - this.#stirred) / 1000);
+    this.#stirred = e.timeStamp;
+    // Con dos dedos cada uno mueve la mitad.
+    const share = 1 / this.#fingers.size;
+    camera.orbit.drag(dx * share, dy * share, dt, camera.elevation.target, canvas.clientWidth, this.#reach);
+    if (before > 24) camera.orbit.closer(Math.log(Math.max(24, spread()) / before), this.#reach);
+    this.stage.wake();
+    return true;
+  }
+
+  /** Se levantó ese dedo. Con el último, la escena sigue de largo. */
+  #lose(id: number, now = performance.now()): boolean {
+    if (!this.#fingers.delete(id)) return false;
+    if (this.#fingers.size) return true;
+    const { camera, reducedMotion } = this.stage;
+    if (this.actions.orbit) camera.orbit.release(camera.elevation.target, this.#reach, (now - this.#stirred) / 1000, reducedMotion);
+    else camera.orbit.home(reducedMotion ? 0.25 : 0.7);
+    this.stage.wake();
+    return true;
+  }
+
+  /** Girar la escena también agarrando `el`, que está dibujado encima. Un toque sin arrastrar sigue siendo su clic. */
+  turnFrom(el: HTMLElement): void {
+    let from: { id: number; x: number; y: number } | null = null;
+    let turned = false;
+    el.style.touchAction = "none";
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button === 0 && !from && this.actions.orbit) from = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      turned = false;
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (this.#spinTo(e) || from?.id !== e.pointerId || !this.actions.orbit) return;
+      if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < (e.pointerType === "touch" ? TURN_SLOP.touch : TURN_SLOP.fine)) return;
+      turned = true;
+      el.setPointerCapture(e.pointerId);
+      this.#spinFrom(e);
+    });
+    for (const name of ["pointerup", "pointercancel"] as const) el.addEventListener(name, (e) => {
+      if (from?.id === e.pointerId) from = null;
+      this.#lose(e.pointerId, e.timeStamp);
+    });
+    el.addEventListener("click", (e) => {
+      if (!turned) return;
+      turned = false;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, { capture: true });
+  }
+
   get holding(): boolean {
     return this.stage.board.held !== null;
   }
@@ -305,6 +404,7 @@ export class TableInput {
   /** Suelta sin anotar: el fósforo vuelve de donde salió. */
   cancel(): void {
     this.#quit();
+    for (const id of [...this.#fingers.keys()]) this.#lose(id);
     this.#stopTurn();
     this.#letGo();
     this.#carry?.thing.drop([0, 0], 0);
@@ -397,8 +497,8 @@ export class TableInput {
     if (!this.enabled) {
       const box = scenic ? board.boxes.touch(camera.eye, dir) : Infinity;
       if (thing && thing.far < box) return { ...none, cloth: -1, prop: thing.id };
-      const loose = scenic && !board.boxes.all[0].lift.target && board.looseAt(x, z);
-      return box < Infinity || loose ? { ...none, box: 0, cloth: -1 } : none;
+      const loose = scenic && !board.boxes.home.shown.lift.target && board.looseAt(x, z);
+      return box < Infinity || loose ? { ...none, box: board.boxes.homeIndex, cloth: -1 } : none;
     }
     if (thing) return { ...none, cloth: -1, prop: thing.id };
     // Las cajas tienen altura: se prueban a media altura para que agarrarlas de arriba funcione.
@@ -408,14 +508,25 @@ export class TableInput {
   }
 
   #down(e: PointerEvent): void {
-    if (this.#press || e.button !== 0) return;
+    // El segundo dedo pellizca; el botón derecho gira desde cualquier lado.
+    if (this.actions.orbit && (this.#fingers.size === 1 || (e.button === 2 && !this.#press))) {
+      this.stage.canvas.setPointerCapture(e.pointerId);
+      return this.#spinFrom(e);
+    }
+    if (this.#press || this.#fingers.size || e.button !== 0) return;
     this.#track(e);
     // Estaba girando en su lugar: si se la aprieta, pasa a la mano.
     this.#rest();
     const { box, body, side, cloth, prop } = this.#pick();
     // Con la partida terminada no se anota más, pero la radio y el mazo siguen andando.
     if (this.enabled && this.actions.locked && !prop) return;
-    if (!this.enabled && cloth < 0 && box < 0 && !prop) return;
+    if (!this.enabled && cloth < 0 && box < 0 && !prop) {
+      if (!this.actions.orbit) return;
+      // Acá no hay nada que tocar: es la escena lo que se agarra, desde el primer momento.
+      this.stage.canvas.setPointerCapture(e.pointerId);
+      this.#spinFrom(e);
+      return this.#look();
+    }
     this.stage.canvas.setPointerCapture(e.pointerId);
     this.#press = { id: e.pointerId, x: e.clientX, y: e.clientY, box, body, side, cloth, prop, since: performance.now(), spent: false };
     if (box >= 0 && this.actions.editable) this.#wait();
@@ -426,6 +537,7 @@ export class TableInput {
   }
 
   #move(e: PointerEvent): void {
+    if (this.#spinTo(e)) return;
     if (this.#press && e.pointerId !== this.#press.id) return;
     this.#track(e);
     this.#sway();
@@ -463,6 +575,11 @@ export class TableInput {
   }
 
   #up(e: PointerEvent): void {
+    if (this.#lose(e.pointerId, e.timeStamp)) {
+      this.#track(e);
+      if (!this.#pointer.fine) this.#pointer.inside = false;
+      return this.#look();
+    }
     const press = this.#press;
     if (!press || e.pointerId !== press.id) return;
     this.#track(e);
@@ -507,7 +624,7 @@ export class TableInput {
       if (press.box >= 0) {
         if (now.box === press.box) {
           if (this.actions.scenic) this.actions.dress(press.box === 1 ? 1 : 0);
-          else if (press.box === 2) this.actions.askSide();
+          else if (press.box >= 2) this.actions.askSide();
           else this.actions.add(press.box as Side);
         }
       } else if (now.box < 0 && !now.prop && now.side === press.side) this.actions.add(press.side);
@@ -518,8 +635,8 @@ export class TableInput {
 
   #sway(): void {
     const { camera, reducedMotion } = this.stage;
-    if (reducedMotion || !this.#pointer.fine) return;
-    this.stage.board.boxes.watch(this.#pointer.nx, this.#pointer.ny);
+    if (reducedMotion || !this.#pointer.fine || this.turning) return;
+    for (const { shown } of [this.stage.board.boxes.home, this.stage.props.all.mazo]) shown.watch(this.#pointer.nx, this.#pointer.ny);
     const amount = this.enabled ? 0.012 : 0.03;
     camera.swayX.target = this.#pointer.nx * amount;
     camera.swayY.target = this.#pointer.ny * -amount * 0.6;
@@ -535,15 +652,16 @@ export class TableInput {
     let body: Body | undefined;
     let prop: PropId | null = null;
     let cursor = "";
-    const over = !this.#tug && !this.#turn && !this.#carry && !board.held && (this.#press || (inside && fine)) ? (this.#press ?? this.#pick()) : null;
-    if (this.#turn) cursor = "ew-resize";
+    const over = !this.turning && !this.#tug && !this.#turn && !this.#carry && !board.held && (this.#press || (inside && fine)) ? (this.#press ?? this.#pick()) : null;
+    if (this.turning) cursor = "grabbing";
+    else if (this.#turn) cursor = "ew-resize";
     else if (this.#tug || this.#carry) cursor = "grabbing";
     else if (over?.prop) {
       prop = over.prop;
       if (NAMES[prop]) cursor = "pointer";
     } else if (!this.enabled) {
       if (over && over.box >= 0) [box, cursor] = [over.box, "pointer"];
-      else if (over && over.cloth >= 0) cursor = "grab";
+      else if (over && (over.cloth >= 0 || this.actions.orbit)) cursor = "grab";
     } else if (live && board.held) {
       side = this.stage.camera.onPlane(this.#pointer.nx, this.#pointer.ny, HAND)[0] < 0 ? 0 : 1;
       cursor = "grabbing";

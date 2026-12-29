@@ -1,18 +1,19 @@
-// Los fósforos sobre la mesa. El tablero siempre se deduce del puntaje: `sync` compara lo que hay
-// con lo que debería haber y mueve, quema o devuelve lo que haga falta. Cada fósforo tiene su
-// propio movimiento, así se puede anotar o deshacer sin esperar a que termine el anterior.
+// Los fósforos sobre la mesa, o los porotos. El tablero siempre se deduce del puntaje: `sync` compara lo que hay
+// con lo que debería haber y mueve, quema o devuelve lo que haga falta. Cada uno tiene su propio movimiento, así
+// se puede anotar o deshacer sin esperar a que termine el anterior. Los porotos no se queman: vuelven a la cazuela.
 
 import { HALF, matchStatus, slotOf, type Side, type Target } from "../app/rules.ts";
 import { ASHTRAY, ASHTRAY_ROOM, lying } from "./ashtray.ts";
-import { Boxes } from "./boxes.ts";
-import { LOBBY, lobbyMatches, MATCH_LENGTH as L, MATCH_RADIUS as R, createLayout, type Layout, type Slot } from "./layout.ts";
+import { BEAN, HEAP, settled } from "./beans.ts";
+import { Boxes, Bowl, SOURCES } from "./boxes.ts";
+import { LOBBY, lobbyMatches, scattered, MATCH_LENGTH as L, MATCH_RADIUS as R, createLayout, type Layout, type Slot } from "./layout.ts";
 import { TAU, add, clamp, easeOut, euler, lerp, nearestAngle, rotate, scale, seeded, type Quat, type V3 } from "./math.ts";
 
 const GRAVITY = 560;
 const HOLD = 2.3;
-/** Lugares por equipo en la memoria de la placa: primero los de uno, después los del otro. */
+/** Lugares en la memoria de la placa: primero los fósforos de un equipo, después los del otro y al final los porotos. */
 export const TEAM_MATCHES = 128;
-export const MAX_MATCHES = TEAM_MATCHES * 2;
+export const MAX_MATCHES = TEAM_MATCHES * 3;
 export const MATCH_FLOATS = 12;
 
 type Mode = "leaving" | "flying" | "falling" | "rest" | "held" | "returning" | "entering" | "tossed" | "dropping" | "discarded" | "sinking";
@@ -21,6 +22,7 @@ export interface Body {
   side: Side | null;
   /** De quién es, aunque todavía no esté anotado: decide palito, punta y fuego. */
   team: Side;
+  bean: boolean;
   index: number;
   seed: number;
   mode: Mode;
@@ -84,6 +86,10 @@ export interface SyncOptions {
   recover?: boolean;
 }
 
+/** De punta a punta, y a qué altura queda el medio cuando está apoyado. */
+const span = (b: Body) => (b.bean ? BEAN.length : L);
+const low = (b: Body) => (b.bean ? BEAN.height / 2 : R);
+
 const damp = (value: number, velocity: number, target: number, response: number, damping: number, h: number): [number, number] => {
   const w = TAU / response;
   const v = velocity + (w * w * (target - value) - 2 * damping * w * velocity) * h;
@@ -126,19 +132,26 @@ export class Board {
     this.playing = false;
     this.held = null;
     this.#fire = [null, null];
+    if (instant) this.bodies = [];
     for (const map of this.#placed) {
       for (const body of map.values()) this.#sendBack(body);
       map.clear();
     }
     this.#empty();
     this.boxes.lobby(instant);
+    this.#spill(instant);
+  }
+
+  /** Los que quedan sueltos en la recepción. */
+  #spill(instant: boolean): void {
     this.#loose().forEach((slot, i) => {
       const body = this.#create(null, i, 200 + i, slot);
       body.team = slot.x < 0 ? 0 : 1;
       if (instant) this.#lay(body);
       else {
-        this.#fromBox(body, 0);
-        body.clock = -0.25 - i * 0.06;
+        this.#fromBox(body, this.#beans ? 3 : 0);
+        // Los de la izquierda caen cuando la caja les pasa por al lado; los demás, cuando ya se apoyó.
+        body.clock = -(slot.x < 0 ? 0.1 : 0.55) - i * 0.05;
       }
       this.bodies.push(body);
     });
@@ -147,7 +160,22 @@ export class Board {
   #aspect: number | null = null;
 
   #loose(): Slot[] {
-    return this.#aspect === null ? LOBBY.matches : lobbyMatches(this.#aspect);
+    const spots = this.#aspect === null ? LOBBY.matches : lobbyMatches(this.#aspect);
+    return this.#beans ? scattered(spots) : spots;
+  }
+
+  #beans = false;
+
+  /** Con porotos o con fósforos. En la recepción se cambia la caja por la cazuela; en la partida lo trae la disposición de la mesa. */
+  counter(beans: boolean, instant = false): void {
+    if (beans === this.#beans) return;
+    if (this.#lobby) {
+      for (const body of this.bodies) if (body.mode !== "returning" && body.mode !== "entering") this.#sendBack(body);
+      if (instant) this.bodies = [];
+    }
+    this.#beans = beans;
+    this.boxes.counter(beans, instant);
+    if (this.#lobby) this.#spill(instant);
   }
 
   /** La recepción con la libreta en el medio: la caja y los fósforos sueltos se corren. `null`, como en el teléfono. */
@@ -170,7 +198,7 @@ export class Board {
     return this.#lobby && this.bodies.some((b) => {
       const [dx, dz] = [x - b.pos[0], z - b.pos[2]];
       const [c, s] = [Math.cos(b.yaw), Math.sin(b.yaw)];
-      return b.mode === "rest" && Math.abs(dx * c - dz * s) < L / 2 + 0.4 && Math.abs(dx * s + dz * c) < 0.7;
+      return b.mode === "rest" && Math.abs(dx * c - dz * s) < span(b) / 2 + 0.4 && Math.abs(dx * s + dz * c) < (b.bean ? 1.1 : 0.7);
     });
   }
 
@@ -183,7 +211,9 @@ export class Board {
     this.#scores = [0, 0];
     this.#fire = [null, null];
     this.#empty();
+    if (instant) this.bodies = [];
     for (const body of this.bodies) if (body.side === null) this.#sendBack(body);
+    this.#beans = layout.source === "cazuela";
     for (const map of this.#placed) {
       for (const body of map.values()) this.#sendBack(body);
       map.clear();
@@ -193,6 +223,18 @@ export class Board {
   }
 
   relayout(layout: Layout): void {
+    const beans = layout.source === "cazuela";
+    if (!this.#lobby && beans !== this.#beans) {
+      // De fósforos a porotos, o al revés: cada uno vuelve de donde salió y el tanteo se arma de nuevo con lo otro.
+      this.#empty();
+      this.#fire = [null, null];
+      this.#closing = [false, false];
+      for (const map of this.#placed) {
+        for (const body of map.values()) this.#sendBack(body);
+        map.clear();
+      }
+      this.#beans = beans;
+    }
     this.layout = layout;
     if (this.#lobby) return;
     this.boxes.game(layout, false);
@@ -230,8 +272,13 @@ export class Board {
       // El que cerró las malas ya era ceniza: se rehace en su lugar y recién ahí va al cenicero.
       if (options.toss && !crossing && burnt && last === scores[side]) {
         const body = this.#create(side, last, side * 100 + last, this.#slot(side, last));
-        this.#lay(body);
-        this.#rekindle(body);
+        if (this.#beans) {
+          this.#fromBox(body, 3);
+          body.climb = true;
+        } else {
+          this.#lay(body);
+          this.#rekindle(body);
+        }
         this.bodies.push(body);
         this.#toss(body);
       }
@@ -274,13 +321,16 @@ export class Board {
           } else {
             this.bodies.push(body);
             const rewound = !options.arrive && before[side] > score;
-            if (rewound) {
+            if (rewound && this.#beans) {
+              this.#fromBox(body, 3);
+              body.clock = -(order++) * 0.028;
+            } else if (rewound) {
               // Vuelve de las cenizas: el fuego corre para atrás.
               this.#lay(body);
               this.#rekindle(body);
             } else if (this.boxes.all[this.#boxFor(side)]) {
               this.#fromBox(body, this.#boxFor(side));
-              if (options.arrive) body.clock = -0.35 - (order++) * 0.028 - side * 0.05;
+              if (options.arrive) body.clock = -0.7 - (order++) * 0.028 - side * 0.05;
             }
           }
         }
@@ -310,7 +360,7 @@ export class Board {
   }
 
   get active(): number[] {
-    return this.layout.boxMode === "centro" ? [2] : [0, 1];
+    return [...SOURCES[this.layout.source]];
   }
 
   next(side: Side): Slot {
@@ -327,7 +377,7 @@ export class Board {
     this.#fromBox(body, box);
     body.mode = "held";
     this.bodies.push(body);
-    this.#hold(body, 0.27 * L);
+    this.#hold(body, body.bean ? 0 : 0.27 * L);
     this.boxes.all[box].count -= 1;
     this.events.take(body.pos[0]);
   }
@@ -344,6 +394,10 @@ export class Board {
       if (!body || body.mode !== "rest") continue;
       const dx = x - body.pos[0];
       const dz = z - body.pos[2];
+      if (body.bean) {
+        if (Math.hypot(dx, dz) < 1.25) return body;
+        continue;
+      }
       const c = Math.cos(body.yaw);
       const s = Math.sin(body.yaw);
       const u = dx * c - dz * s;
@@ -357,7 +411,7 @@ export class Board {
     const u = (x - body.pos[0]) * Math.cos(body.yaw) - (z - body.pos[2]) * Math.sin(body.yaw);
     body.mode = "held";
     body.glowTo = 0;
-    this.#hold(body, clamp(u, -L * 0.45, L * 0.45));
+    this.#hold(body, clamp(u, -span(body) * 0.45, span(body) * 0.45));
     this.events.take(body.pos[0]);
   }
 
@@ -411,12 +465,13 @@ export class Board {
   }
 
   #boxFor(side: Side): number {
-    return this.layout.boxMode === "centro" ? 2 : side;
+    return SOURCES[this.layout.source][side] ?? SOURCES[this.layout.source][0];
   }
 
   #create(side: Side | null, index: number, seed: number, target: Slot): Body {
+    const bean = this.#beans;
     return {
-      side, index, target,
+      side, index, target, bean,
       team: side ?? 0,
       seed: seeded(seed + 1)(),
       mode: "rest",
@@ -426,7 +481,7 @@ export class Board {
       from: [0, 0, 0],
       axis: [1, 0, 0],
       box: 0,
-      pos: [target.x, R, target.z],
+      pos: [target.x, bean ? BEAN.height / 2 : R, target.z],
       vel: [0, 0, 0],
       yaw: target.yaw, yawV: 0,
       pitch: 0, pitchV: 0,
@@ -439,7 +494,7 @@ export class Board {
 
   #lay(body: Body): void {
     body.mode = "rest";
-    body.pos = [body.target.x, R, body.target.z];
+    body.pos = [body.target.x, low(body), body.target.z];
     body.yaw = body.target.yaw;
     body.vel = [0, 0, 0];
     body.pitch = body.roll = 0;
@@ -463,7 +518,12 @@ export class Board {
 
   #aimRoll(body: Body): void {
     // Da un cuarto o media vuelta sobre sí mismo y siempre termina apoyado en una cara.
-    const quarter = Math.PI / 2;
+    // El poroto sólo se queda quieto de panza o de lomo.
+    const quarter = body.bean ? Math.PI : Math.PI / 2;
+    if (body.bean) {
+      body.rollTo = (Math.round(body.roll / quarter) + (body.seed > 0.5 ? 1 : -1)) * quarter;
+      return;
+    }
     body.rollTo = Math.round(body.roll / quarter) * quarter + quarter * (body.seed > 0.5 ? 1 : -1) * (body.seed > 0.75 || body.seed < 0.25 ? 2 : 1);
   }
 
@@ -475,7 +535,7 @@ export class Board {
   }
 
   #sendBack(body: Body): void {
-    if (body.burn > 0.02 || body.ash > 0) {
+    if (!body.bean && (body.burn > 0.02 || body.ash > 0)) {
       // Lo quemado no vuelve a la caja: se deshace.
       body.burnTo = 1;
       body.ashTo = 1;
@@ -488,8 +548,10 @@ export class Board {
       this.bodies = this.bodies.filter((b) => b !== body);
       return;
     }
+    // Los porotos son gordos y todos van al mismo hueco: los que están apoyados salen en fila, cada vez más seguidos.
+    const line = body.bean && body.mode === "rest" ? this.bodies.filter((b) => b.bean && b.mode === "returning").length : 0;
     body.mode = "returning";
-    body.clock = 0;
+    body.clock = -0.11 * Math.sqrt(line);
     // El que nunca llegó a anotarse vuelve a la caja de la que salió.
     if (body.side !== null) body.box = this.#boxFor(body.side);
     else if (!this.#lobby && !this.active.includes(body.box)) body.box = this.active[0];
@@ -542,10 +604,11 @@ export class Board {
   #restock(): void {
     const live = (side: Side) => [...this.#placed[side].values()].filter((b) => b.burn === 0).length;
     const [a, b] = [live(0), live(1)];
-    const [left, right, big] = this.boxes.all;
+    const [left, right, big, bowl] = this.boxes.all;
     left.count = Math.max(8, left.capacity - a);
     right.count = Math.max(8, right.capacity - b);
     big.count = Math.max(20, big.capacity - a - b);
+    bowl.count = Math.max(HEAP.least, HEAP.full - Math.round((a + b) * 0.6));
   }
 
   hover(body: Body | undefined): void {
@@ -561,7 +624,7 @@ export class Board {
     this.#ignite(dt);
     this.bodies = this.bodies.filter((body) => this.#fireStep(body, dt));
     for (const side of [0, 1] as const)
-      if (this.#closing[side] && !this.#fire[side] && [...this.#placed[side].values()].every((b) => b.burn >= 1)) {
+      if (this.#closing[side] && !this.#fire[side] && [...this.#placed[side].values()].every((b) => b.burn >= 1) && !this.bodies.some((b) => b.bean && b.mode === "returning" && b.clock < 0)) {
         this.#closing[side] = false;
         this.events.burned(side);
       }
@@ -578,7 +641,7 @@ export class Board {
   /** Cómo queda en el cenicero, en la mesa. */
   #bed(b: Body): { x: number; y: number; z: number; yaw: number; pitch: number } {
     const { pos, yaw } = this.tray;
-    const { x, y, z, yaw: own, pitch } = lying(Math.max(0, this.#ashes.indexOf(b)), b.seed);
+    const { x, y, z, yaw: own, pitch } = (b.bean ? settled : lying)(Math.max(0, this.#ashes.indexOf(b)), b.seed);
     const [c, s] = [Math.cos(yaw.value), Math.sin(yaw.value)];
     return { x: pos[0] + x * c + z * s, y: pos[1] + y, z: pos[2] - x * s + z * c, yaw: own + yaw.value, pitch };
   }
@@ -587,7 +650,7 @@ export class Board {
     if (b.clock === Infinity) return;
     b.glow += (b.glowTo - b.glow) * Math.min(1, h * 16);
     if (b.mode === "rest") {
-      b.pos[1] = R + b.glow * 0.16;
+      b.pos[1] = low(b) + b.glow * 0.16;
       return;
     }
     b.clock += h;
@@ -603,14 +666,14 @@ export class Board {
         b.yaw = mouth.yaw;
         return;
       }
-      const span = 0.1;
-      const k = clamp(b.clock / span);
-      const travel = L * 0.62;
+      const time = 0.1;
+      const k = clamp(b.clock / time);
+      const travel = this.#stride(b);
       b.pos = add(add(b.from, scale(b.axis, k * travel)), [0, k * k * 0.75, 0]);
       b.pitch = 0.16 * k;
       if (k >= 1) {
         b.mode = "flying";
-        b.vel = add(scale(b.axis, travel / span), [0, 9, 0]);
+        b.vel = add(scale(b.axis, travel / time), [0, 9, 0]);
         if (b.side !== null) this.events.take(b.pos[0]);
       }
       return;
@@ -683,7 +746,7 @@ export class Board {
       const dir = rotate(euler(b.yaw, 0, 0), [1, 0, 0]);
       const along = this.#handV[0] * dir[0] + this.#handV[2] * dir[2];
       const across = this.#handV[0] * -dir[2] + this.#handV[2] * dir[0];
-      const hang = this.#grab / (L / 2);
+      const hang = this.#grab / (span(b) / 2);
       [b.pitch, b.pitchV] = damp(b.pitch, b.pitchV, clamp(0.26 * hang - along * 0.011, -0.7, 0.7), 0.3, 0.55, h);
       [b.roll, b.rollV] = damp(b.roll, b.rollV, b.rollTo + clamp(across * 0.02, -0.8, 0.8), 0.3, 0.6, h);
       const tip = rotate(euler(b.yaw, b.pitch, 0), [this.#grab, 0, 0]);
@@ -702,7 +765,7 @@ export class Board {
       [b.yaw, b.yawV] = damp(b.yaw, b.yawV, nearestAngle(b.yaw, b.target.yaw), 0.3, 0.9, h);
       [b.roll, b.rollV] = damp(b.roll, b.rollV, b.rollTo, 0.34, 1, h);
       const distance = Math.hypot(b.target.x - b.pos[0], b.target.z - b.pos[2]);
-      const height = R + clamp(0.35 + distance * 0.3, 0.6, this.reducedMotion ? 0.9 : 2.7);
+      const height = low(b) + clamp(0.35 + distance * 0.3, 0.6, this.reducedMotion ? 0.9 : 2.7);
       [b.pos[1], b.vel[1]] = damp(b.pos[1], b.vel[1], height, 0.2, 1, h);
       const lean = clamp(distance * 0.05, 0, 0.3) * (b.seed > 0.5 ? 1 : -1);
       [b.pitch, b.pitchV] = damp(b.pitch, b.pitchV, lean + (b.seed - 0.5) * 0.22, 0.22, 0.8, h);
@@ -711,6 +774,7 @@ export class Board {
     }
 
     if (b.mode === "falling") {
+      if (b.clock < 0) return;
       [b.pos[0], b.vel[0]] = damp(b.pos[0], b.vel[0], b.target.x, 0.26, 1, h);
       [b.pos[2], b.vel[2]] = damp(b.pos[2], b.vel[2], b.target.z, 0.26, 1, h);
       [b.yaw, b.yawV] = damp(b.yaw, b.yawV, nearestAngle(b.yaw, b.target.yaw), 0.26, 1, h);
@@ -721,20 +785,21 @@ export class Board {
         if (b.ends[i] < 0) {
           const v = -b.endsV[i];
           b.ends[i] = 0;
-          const bounce = v > 9 ? 0.3 : 0;
+          // El poroto pesa más y es macizo: pica una vez y se acuesta.
+          const bounce = v > 9 ? (b.bean ? 0.36 : 0.3) : 0;
           b.endsV[i] = v * bounce;
           // Una varilla que pega de una punta baja la otra con más fuerza.
           b.endsV[1 - i] -= v * (1 + bounce) * 0.42;
           if (v > 9) this.events.impact(clamp(v / 60), b.pos[0]);
         }
       }
-      b.pos[1] = R + (b.ends[0] + b.ends[1]) / 2;
-      b.pitch = Math.asin(clamp((b.ends[1] - b.ends[0]) / L, -0.95, 0.95));
+      b.pos[1] = low(b) + (b.ends[0] + b.ends[1]) / 2;
+      b.pitch = Math.asin(clamp((b.ends[1] - b.ends[0]) / span(b), -0.95, 0.95));
       const still = b.ends[0] < 0.01 && b.ends[1] < 0.01 && Math.abs(b.endsV[0]) < 9 && Math.abs(b.endsV[1]) < 9;
       const there = Math.hypot(b.target.x - b.pos[0], b.target.z - b.pos[2]) < 0.004 && Math.abs(b.yaw - nearestAngle(b.yaw, b.target.yaw)) < 0.003;
       if (still && there) {
         b.mode = "rest";
-        b.pos = [b.target.x, R, b.target.z];
+        b.pos = [b.target.x, low(b), b.target.z];
         b.pitch = 0;
         b.roll = b.rollTo;
         b.vel = [0, 0, 0];
@@ -743,10 +808,16 @@ export class Board {
     }
 
     // Vuelta a la caja
+    if (b.clock < 0) return;
     const box = this.boxes.all[b.box];
     const mouth = box.mouth(b.seed * 2 - 1);
-    const door = add(mouth.pos, add(scale(box.axis, L * 0.62), [0, 0.7, 0]));
+    const door = add(mouth.pos, add(scale(box.axis, this.#stride(b)), [0, 0.7, 0]));
     if (b.mode === "returning") {
+      // Cada poroto se asoma a la cazuela por su lado.
+      if (b.bean) {
+        door[0] += Math.cos(b.seed * TAU) * 1.5;
+        door[2] += Math.sin(b.seed * TAU) * 1.5;
+      }
       [b.pos[0], b.vel[0]] = damp(b.pos[0], b.vel[0], door[0], 0.27, 1, h);
       [b.pos[2], b.vel[2]] = damp(b.pos[2], b.vel[2], door[2], 0.27, 1, h);
       [b.yaw, b.yawV] = damp(b.yaw, b.yawV, nearestAngle(b.yaw, mouth.yaw), 0.24, 1, h);
@@ -754,7 +825,7 @@ export class Board {
       [b.pitch, b.pitchV] = damp(b.pitch, b.pitchV, 0.1, 0.24, 1, h);
       const distance = Math.hypot(door[0] - b.pos[0], door[2] - b.pos[2]);
       [b.pos[1], b.vel[1]] = damp(b.pos[1], b.vel[1], door[1] + clamp(distance * 0.2, 0, 1.6), 0.18, 1, h);
-      if (distance < 0.5 || b.clock > 1.2) {
+      if (distance < 0.9 || b.clock > 1.2) {
         b.mode = "entering";
         b.clock = 0;
         b.from = [...b.pos];
@@ -771,10 +842,15 @@ export class Board {
     }
   }
 
+  /** Cuánto recorre derecho al salir, antes de volar a su lugar: lo que asoma de la bandeja, o hasta pasar el borde de la cazuela. */
+  #stride(b: Body): number {
+    return b.bean ? 1.5 : L * 0.62;
+  }
+
   #fall(b: Body): void {
     b.mode = "falling";
-    const y = Math.max(0, b.pos[1] - R);
-    const lean = Math.sin(b.pitch) * (L / 2);
+    const y = Math.max(0, b.pos[1] - low(b));
+    const lean = Math.sin(b.pitch) * (span(b) / 2);
     b.ends = [Math.max(0, y - lean), Math.max(0, y + lean)];
     b.endsV = [b.vel[1], b.vel[1]];
   }
@@ -795,17 +871,40 @@ export class Board {
         const status = matchStatus(body.index, this.#scores[side], this.#target, this.layout.view);
         if (status === "live" || body.burnTo === 1) continue;
         body.burnTo = 1;
+        if (body.bean) {
+          this.#settle(body, status === "gone", order++);
+          continue;
+        }
         body.ashTo = status === "gone" ? 1 : 0;
         body.burnRate = (fire.final ? 0.2 : 0.4) * (0.88 + body.seed * 0.26);
         // Un respiro para que se lea el tanto completo antes de prender.
         body.burnDelay = 0.35 + order++ * (this.reducedMotion ? 0 : 0.055);
       }
-      if (order) this.events.ignite(side, fire.final);
+      if (order && !this.#beans) this.events.ignite(side, fire.final);
+    }
+  }
+
+  /** Lo que con fósforos es fuego: las malas completas vuelven a la cazuela y las del que ganó pegan un saltito, de a uno. */
+  #settle(body: Body, done: boolean, order: number): void {
+    const wait = 0.35 + order * (this.reducedMotion ? 0 : 0.055);
+    if (done) {
+      this.#placed[body.side!].delete(body.index);
+      this.#sendBack(body);
+      body.clock = -wait;
+    } else if (!this.reducedMotion && body.mode === "rest") {
+      this.#fall(body);
+      body.clock = -wait;
+      body.endsV = [46 + body.seed * 14, 60 - body.seed * 14];
+      this.#aimRoll(body);
     }
   }
 
   #fireStep(b: Body, dt: number): boolean {
     if (b.clock === Infinity) return false;
+    if (b.bean) {
+      b.burn = b.burnTo;
+      return true;
+    }
     if (b.burnTo > b.burn) {
       b.burnDelay -= dt;
       if (b.burnDelay > 0) return true;
@@ -837,17 +936,25 @@ export class Board {
     return euler(b.yaw, b.pitch, b.roll);
   }
 
-  /** Datos por fósforo para la GPU: los de la mesa y los que asoman en cada bandeja. Devuelve cuántos hay de cada equipo. */
-  write(out: Float32Array): [number, number] {
-    const n: [number, number] = [0, 0];
-    const push = (team: Side, p: V3, burn: number, q: Quat, ash: number, seed: number, heat: number, glow: number) => {
+  /**
+   * Datos por pieza para la GPU: lo que hay en la mesa y lo que asoma en cada caja. Devuelve cuántos fósforos hay de cada equipo y cuántos porotos.
+   * En los porotos, el lugar de lo quemado dice cuánto los tapan los otros.
+   */
+  write(out: Float32Array): [number, number, number] {
+    const n: [number, number, number] = [0, 0, 0];
+    const push = (team: 0 | 1 | 2, p: V3, burn: number, q: Quat, ash: number, seed: number, heat: number, glow: number) => {
       if (n[team] >= TEAM_MATCHES) return;
       out.set([...p, burn, ...q, ash, seed, heat, glow], (team * TEAM_MATCHES + n[team]++) * MATCH_FLOATS);
     };
-    for (const b of this.bodies) push(b.team, b.pos, b.burn, Board.quat(b), b.ash, b.seed, b.heat, b.glow);
+    for (const b of this.bodies) push(b.bean ? 2 : b.team, b.pos, b.bean ? 0 : b.burn, Board.quat(b), b.ash, b.seed, b.heat, b.glow);
     for (const box of this.boxes.all) {
       if (Math.abs(box.x.value) > 52 || box.z.value > 48) continue;
       for (let i = 0; i < box.count; i++) {
+        if (box instanceof Bowl) {
+          const m = box.matchPose(i);
+          push(2, m.pos, m.deep, m.quat, 0, m.seed, 0, box.glow.value * 0.4);
+          continue;
+        }
         const m = box.matchPose(i);
         push(box.teamOf(i), m.pos, 0, m.quat, 0, m.seed, 0, box.glow.value * 0.4);
       }

@@ -116,6 +116,25 @@ export class Mesher<K extends string = Material> {
       }
   }
 
+  /** Une anillos con la misma cantidad de puntos. `closed`: el último punto se une con el primero. */
+  skin(rings: readonly (readonly number[])[], closed: boolean): void {
+    const n = rings[0].length;
+    for (let i = 0; i + 1 < rings.length; i++)
+      for (let k = 0; k < (closed ? n : n - 1); k++) {
+        const j = (k + 1) % n;
+        this.triangle(rings[i][k], rings[i][j], rings[i + 1][j]);
+        this.triangle(rings[i][k], rings[i + 1][j], rings[i + 1][k]);
+      }
+  }
+
+  /** Tapa plana: del centro a cada punto del borde. `uv` son las dos medidas de la cara, en centímetros. */
+  fan(middle: V3, n: V3, rim: readonly V3[], material: K, tint: Rgb, closed = true): void {
+    const uv = (p: V3): [number, number] => (n[1] ? [p[0], p[2]] : [p[0], p[1]]);
+    const hub = this.vertex(middle, n, uv(middle), tint, material);
+    const at = rim.map((p) => this.vertex(p, n, uv(p), tint, material));
+    for (let k = 0; k < at.length - (closed ? 0 : 1); k++) this.triangle(hub, at[k], at[(k + 1) % at.length]);
+  }
+
   /** Bloque de frente redondeado, con el canto suave: plástico inyectado. `uv` va en centímetros desde la esquina de abajo. */
   tablet(from: V3, to: V3, radius: number, bevel: number, material: K, tint: Rgb): void {
     const [cx, cy] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];

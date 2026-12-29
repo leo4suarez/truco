@@ -48,7 +48,7 @@ function superellipse(angle: number, exponent: number) {
 export const MATCH_STRIDE = 7; // posición, normal, t a lo largo
 
 /** Fósforo acostado sobre X: la cola en t = 0 y la cabeza en t = 1. */
-export function matchMesh(options: { stick: number; head: number; headLength: number; round: boolean }): Mesh {
+export function matchMesh(options: { stick: number; head: number; headLength: number }): Mesh {
   const around = 20;
   const b = new Builder(MATCH_STRIDE);
   const headStart = 1 - options.headLength;
@@ -69,7 +69,7 @@ export function matchMesh(options: { stick: number; head: number; headLength: nu
   const rings = ts.map((t) => {
     const e = 0.004;
     const slope = (radius(Math.min(1, t + e)) - radius(Math.max(0, t - e))) / (place(Math.min(1, t + e)) - place(Math.max(0, t - e)));
-    const roundness = options.round ? 1 : smooth(headStart - 0.02, headStart + options.headLength * 0.25, t);
+    const roundness = smooth(headStart - 0.02, headStart + options.headLength * 0.25, t);
     const first = b.count;
     for (let i = 0; i < around; i++) {
       const p = superellipse((i / around) * TAU, 6 + (2 - 6) * roundness);
@@ -87,7 +87,7 @@ export function matchMesh(options: { stick: number; head: number; headLength: nu
   const tail = b.vertex(place(0), 0, 0, -1, 0, 0, 0);
   const rim = b.count;
   for (let i = 0; i < around; i++) {
-    const p = superellipse((i / around) * TAU, options.round ? 2 : 6);
+    const p = superellipse((i / around) * TAU, 6);
     b.vertex(place(0), p.y * options.stick * 0.9, p.z * options.stick * 0.9, -1, 0, 0, 0);
   }
   for (let i = 0; i < around; i++) b.indices.push(tail, rim + i, rim + ((i + 1) % around));

@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Anotador de truco",
   "short_name": "Truco",
-  "description": "Anotá tus partidas de truco con fósforos, a 15 o a 30, sobre una mesa en 3D.",
+  "description": "Anotá tus partidas de truco con fósforos o con porotos, a 15 o a 30, sobre una mesa en 3D.",
   "lang": "es-AR",
   "start_url": "./",
   "scope": "./",

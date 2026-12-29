@@ -1,4 +1,5 @@
-import { MAX_LIGHT, MAX_NOTE, untouched, type Arrangement, type Note, type SceneEdits, type SceneStore } from "../app/scene-edits.ts";
+import { MAX_LIGHT, MAX_NOTE, factoryLight, restored, untouched, type Arrangement, type Note, type SceneEdits, type SceneStore } from "../app/scene-edits.ts";
+import type { RoomId } from "../app/settings.ts";
 import { h, slider } from "./dom.ts";
 
 /** Algo de la escena que se puede agarrar. Las medidas van en píxeles de pantalla. */
@@ -21,6 +22,7 @@ export interface EditorHooks {
   /** Otra página donde poner el panel, para que no tape la escena. */
   dock: HTMLElement | null;
   screen(): Note["screen"];
+  room(): RoomId;
   /** Cómo está puesta la recepción en esta pantalla, y cómo cambiarla. */
   look(): Arrangement;
   arrange(patch: Partial<Arrangement>): void;
@@ -35,6 +37,10 @@ export interface EditorHooks {
 const SLOP = 4;
 /** Con menos que esto a la vista, algo está afuera del cuadro. */
 const GLIMPSE = 0.15;
+const LIGHTS: Record<RoomId, Record<keyof Arrangement["light"], string>> = {
+  bar: { ambient: "Luz ambiente", lamps: "Bombillas de la pared" },
+  saladillo: { ambient: "Luz del día", lamps: "Luz cálida de la casa" },
+};
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 /** Corre el anotador y deja tocar la escena: luces, cosas que se mueven y comentarios pinchados. */
@@ -146,29 +152,39 @@ export class Editor {
   // ---------------------------------------------------------------- armado
 
   #build(): void {
-    const lobby = this.#hooks.screen() === "recepcion";
     this.#dismiss();
     // En la recepción y en la partida se agarran cosas distintas: se arma todo de nuevo.
     this.#marks.replaceChildren();
     this.#handles = this.#hooks.handles().map((handle) => ({ handle, el: this.#handle(handle) }));
-    const sizes = this.#handles.some(({ handle }) => handle.sizes);
-    this.#hint.textContent = `${!lobby ? "Arrastrá los listones." : this.#hooks.dock ? "Arrastrá los cuadros, los banderines, la caja o la libreta, que además se agranda de las puntas. Lo que saques del teléfono queda guardado acá." : sizes ? "Arrastrá lo de la pared, la radio, la caja o la libreta, que además se agranda de las puntas." : "Arrastrá los banderines y los cuadros."} Un clic en otro lado deja un comentario.`;
+    this.#hint.textContent = `${this.#movable()} Un clic en otro lado deja un comentario.`;
     this.#buildLights();
     this.#dress();
     this.#paint();
   }
 
+  /** Qué se puede arrastrar acá. */
+  #movable(): string {
+    const { dock } = this.#hooks;
+    if (this.#hooks.screen() === "partida") return "Arrastrá los listones.";
+    // Con el teléfono acostado no se corre nada.
+    if (!this.#handles.length) return "Acá se regula la luz.";
+    if (this.#hooks.room() === "saladillo") return `Arrastrá ${dock ? "" : "la radio, "}la caja o la libreta, que además se agranda de las puntas.`;
+    if (dock) return "Arrastrá los cuadros, los banderines, la caja o la libreta, que además se agranda de las puntas. Lo que saques del teléfono queda guardado acá.";
+    return this.#handles.some(({ handle }) => handle.sizes) ? "Arrastrá lo de la pared, la radio, la caja o la libreta, que además se agranda de las puntas." : "Arrastrá los banderines y los cuadros.";
+  }
+
   #buildLights(): void {
     const { light } = this.#hooks.look();
-    const knob = (label: string, key: keyof SceneEdits["light"]) =>
+    const room = this.#hooks.room();
+    const knob = (key: keyof Arrangement["light"]) =>
       slider({
-        label, min: 0, max: MAX_LIGHT * 100, snap: 100, value: Math.round(light[key] * 100),
+        label: LIGHTS[room][key], min: 0, max: MAX_LIGHT * 100, snap: factoryLight(room)[key] * 100, value: Math.round(light[key] * 100),
         onInput: (percent) => {
           this.#before = null;
           this.#hooks.arrange({ light: { ...this.#hooks.look().light, [key]: percent / 100 } });
         },
       });
-    this.#lights.replaceChildren(knob("Luz ambiente", "ambient"), knob("Bombillas de la pared", "lamps"));
+    this.#lights.replaceChildren(knob("ambient"), knob("lamps"));
   }
 
   /** Qué se ve del panel. Aparte de la escena, queda puesto aunque se la esté probando. */
@@ -206,8 +222,9 @@ export class Editor {
 
   #paint(): void {
     const { notes } = this.#store.value;
-    const screen = this.#hooks.screen();
-    const shown = notes.filter((n) => n.screen === screen);
+    const [screen, room] = [this.#hooks.screen(), this.#hooks.room()];
+    // En la partida se ve la misma mesa en los dos ambientes.
+    const shown = notes.filter((n) => n.screen === screen && (screen === "partida" || n.room === room));
     const same = shown.length === this.#pins.length && shown.every((n, i) => n === this.#pins[i].note);
     if (!same || (!this.#marks.childElementCount && this.#handles.length)) {
       this.#pins = shown.map((note, i) => ({ note, el: this.#pin(note, i + 1) }));
@@ -221,10 +238,11 @@ export class Editor {
   }
 
   #restore(): void {
+    const now = this.#store.value;
     const pick = (from: SceneEdits): Partial<SceneEdits> =>
-      this.#hooks.screen() === "partida" ? { ribbons: from.ribbons } : this.#hooks.onPhone() ? { phone: from.phone } : { light: from.light, pennants: from.pennants, frames: from.frames, desk: from.desk };
+      this.#hooks.screen() === "partida" ? { ribbons: from.ribbons } : restored(now, from, this.#hooks.onPhone(), this.#hooks.room());
     const back = this.#before;
-    this.#before = back ? null : pick(this.#store.value);
+    this.#before = back ? null : pick(now);
     this.#store.set(back ?? pick(untouched()));
     this.#buildLights();
   }
@@ -291,7 +309,7 @@ export class Editor {
     const { clientX: x, clientY: y } = e;
     this.#write(
       {
-        id: crypto.randomUUID(), text: "", screen: this.#hooks.screen(), ...this.#hooks.locate(x, y),
+        id: crypto.randomUUID(), text: "", screen: this.#hooks.screen(), room: this.#hooks.room(), ...this.#hooks.locate(x, y),
         at: [x / innerWidth, y / innerHeight], window: [innerWidth, innerHeight], created: new Date().toISOString(),
       },
       true,

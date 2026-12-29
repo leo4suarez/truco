@@ -1,7 +1,15 @@
-// Lo impreso en la tapa: el fondo verde pintado a pinceladas, como el del anotador, un filete dorado
-// y el anotador al medio. Encima, el uso.
+// Lo impreso en la tapa de la libreta. La de fábrica se pinta acá: el fondo verde a pinceladas, como el del anotador,
+// un filete dorado y el anotador al medio; encima, el uso. Las otras son láminas ya gastadas.
 
 import art from "../assets/menu/placa.webp";
+import almacenero from "../assets/portadas/almacenero.webp";
+import almaceneroThumb from "../assets/portadas/almacenero-chica.webp";
+import fileteadoThumb from "../assets/portadas/fileteado-chica.webp";
+import gloria from "../assets/portadas/gloria.webp";
+import gloriaThumb from "../assets/portadas/gloria-chica.webp";
+import sol from "../assets/portadas/sol.webp";
+import solThumb from "../assets/portadas/sol-chica.webp";
+import type { PadId } from "../app/settings.ts";
 import { COVER } from "./cover.ts";
 import { PHONE } from "./device.ts";
 import { seeded } from "./math.ts";
@@ -10,13 +18,34 @@ import { picture } from "./picture.ts";
 const WIDE = 1400;
 const TALL = Math.round((WIDE * COVER.height) / COVER.width);
 
-export async function paintCover(): Promise<HTMLCanvasElement> {
-  const logo = await picture(art);
+export interface PadLook {
+  name: string;
+  thumb: string;
+  /** La lámina. Sin ella, se pinta. */
+  art?: string;
+  /** Aspereza, brillo de frente, trama de la tela y cuánto se le hunden los oscuros. */
+  finish: readonly [number, number, number, number];
+}
+export const PADS: Record<PadId, PadLook> = {
+  fileteado: { name: "Fileteado", thumb: fileteadoThumb, finish: [0.44, 0.04, 0, 1.78] },
+  almacenero: { name: "Almacenero", thumb: almaceneroThumb, art: almacenero, finish: [0.46, 0.04, 0, 2.05] },
+  gloria: { name: "Gloria", thumb: gloriaThumb, art: gloria, finish: [0.24, 0.05, 0, 2.1] },
+  sol: { name: "Sol de Mayo", thumb: solThumb, art: sol, finish: [0.74, 0.035, 1, 2.1] },
+};
+
+export async function paintCover(id: PadId): Promise<HTMLCanvasElement> {
+  const sheet = PADS[id].art;
+  const logo = await picture(sheet ?? art);
   const canvas = document.createElement("canvas");
   const size = PHONE ? 0.75 : 1;
   [canvas.width, canvas.height] = [Math.round(WIDE * size), Math.round(TALL * size)];
   const ctx = canvas.getContext("2d")!;
   ctx.scale(canvas.width / WIDE, canvas.height / TALL);
+  if (sheet) {
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(logo, 0, 0, WIDE, TALL);
+    return canvas;
+  }
   const rand = seeded(41);
 
   // Los verdes salen del fondo del anotador: el más oscuro, el del medio y el de las luces.

@@ -1,6 +1,7 @@
 import { hash21, vnoise, fibers } from "./noise.wgsl";
 import { pores_at } from "./wood.wgsl";
-import { Scene, Surface, sun_shadow, shade, room } from "./scene.wgsl";
+import { Scene, Surface, sun_shadow, shade, room, living_at } from "./scene.wgsl";
+import { reflected, mirror_share } from "./living-light.wgsl";
 
 struct Table {
   size: vec4f,            // medio ancho, medio fondo, cambio de mesa, 1 si el cambio es sin deslizar
@@ -10,12 +11,12 @@ struct Table {
   line_alpha: vec4f,
   ghosts: array<vec4f, 2>, // dónde caerá el próximo fósforo (x, z, giro, opacidad)
   hover: vec4f,           // luz sobre cada mitad, largo y grueso del fósforo
-  kinds: vec4f,           // mesa de ahora, la que entra (0 nogal, 1 tablones, 2 mantel, 3 paño), y si hay mantel a los costados
+  kinds: vec4f,           // mesa de ahora, la que entra (0 nogal, 1 tablones, 2 mantel, 3 paño, 4 cuero), y si hay mantel a los costados
   hems: array<vec4f, 3>,  // borde de cada tela: hacia adentro (x, z), distancia y semilla
-  slides: vec4f,          // cuánto se corrió cada tela a lo largo de su borde
+  slides: vec4f,          // cuánto se corrió cada tela a lo largo de su borde. w: cuánto se alarga la mesa hacia quien mira
   ruffles: vec4f,         // cuánto se arruga cada una mientras la arrastran
   glass: vec4f,           // el cenicero: dónde está (x, z), cuánto se levantó y cuánto giró
-  glass_look: vec4f,      // si está, y su resalte
+  glass_look: vec4f,      // si está, y su resalte; en el living, cuánta luz del día y cuánta de la casa refleja la mesa
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -32,6 +33,7 @@ struct Table {
 @group(1) @binding(4) var state_a: texture_2d<f32>;
 @group(1) @binding(5) var state_b: texture_2d<f32>;
 @group(1) @binding(6) var cloth_color: texture_2d<f32>;
+@group(1) @binding(8) var house: texture_2d_array<f32>;
 @group(1) @binding(7) var cloth_relief: texture_2d<f32>;
 
 // La madera horneada cubre esto; más allá se repite en espejo.
@@ -48,17 +50,24 @@ struct Out {
   let c = corner[i % 6u];
   let face = i / 6u;
   let h = board.size.xy;
-  var world = vec3f(c.x * h.x, 0.0, c.y * h.y);
+  let front = h.y + board.slides.w;
+  var world = vec3f(c.x * h.x, 0.0, select(-h.y, front, c.y > 0.0));
   var n = vec3f(0.0, 1.0, 0.0);
   let drop = (c.y * 0.5 + 0.5) * -3.2;
-  if (face == 1u) { world = vec3f(c.x * h.x, drop, h.y); n = vec3f(0.0, 0.0, 1.0); }
-  if (face == 2u) { world = vec3f(-h.x, drop, c.x * h.y); n = vec3f(-1.0, 0.0, 0.0); }
-  if (face == 3u) { world = vec3f(h.x, drop, c.x * h.y); n = vec3f(1.0, 0.0, 0.0); }
+  if (face == 1u) { world = vec3f(c.x * h.x, drop, front); n = vec3f(0.0, 0.0, 1.0); }
+  if (face == 2u) { world = vec3f(-h.x, drop, select(-h.y, front, c.x > 0.0)); n = vec3f(-1.0, 0.0, 0.0); }
+  if (face == 3u) { world = vec3f(h.x, drop, select(-h.y, front, c.x > 0.0)); n = vec3f(1.0, 0.0, 0.0); }
   var out: Out;
   out.clip = scene.view_proj * vec4f(world, 1.0);
   out.world = world;
   out.n = n;
   return out;
+}
+
+/** Cuánto falta hasta el borde de la mesa: al del costado y al del fondo o al de adelante, el más cercano. */
+fn margin(p: vec2f) -> vec2f {
+  let h = board.size.xy;
+  return vec2f(h.x - abs(p.x), min(p.y + h.y, h.y + board.slides.w - p.y));
 }
 
 fn segment(p: vec2f, a: vec2f, b: vec2f) -> vec2f {
@@ -115,6 +124,26 @@ fn through_glass(p: vec2f) -> vec2f {
   return vec2f(1.0 - body * mix(0.20, 0.66, wall) + body * bright * ripple * exp(-lift * 0.5), 1.0 - 0.42 * near);
 }
 
+/** El cuero sin espejos: retazos del mismo horneado, cada uno corrido a otro lugar y fundido con sus vecinos. */
+fn patches(baked: texture_2d<f32>, plane: vec2f, gx: vec2f, gy: vec2f) -> vec4f {
+  let step_size = vec2f(42.0, 27.0);
+  let q = plane / step_size + vec2f(0.5, 0.42) + 0.05 * vec2f(vnoise(plane * 0.21), vnoise(plane * 0.21 + 50.0));
+  let cell = floor(q);
+  let w = smoothstep(vec2f(0.40), vec2f(0.60), q - cell);
+  var sum = vec4f(0.0);
+  for (var i = 0; i < 2; i++) {
+    for (var j = 0; j < 2; j++) {
+      let weight = select(1.0 - w.x, w.x, i == 1) * select(1.0 - w.y, w.y, j == 1);
+      if (weight < 0.002) { continue; }
+      let c = cell + vec2f(f32(i), f32(j));
+      let center = (c - vec2f(0.5, 0.42)) * step_size;
+      let shift = (vec2f(hash21(c + 3.0), hash21(c + 19.0)) - 0.5) * vec2f(20.0, 14.0);
+      sum += weight * textureSampleGrad(baked, grain_smp, (plane - center + shift) / (BAKED * 2.0) + 0.5, gx / (BAKED * 2.0), gy / (BAKED * 2.0));
+    }
+  }
+  return sum;
+}
+
 @fragment fn fs_main(in: Out) -> @location(0) vec4f {
   let p = in.world.xz;
   // En los cantos se repite la veta del borde.
@@ -130,7 +159,6 @@ fn through_glass(p: vec2f) -> vec2f {
 /** La mesa en un punto, con todo lo que tiene pintado, tendido o apoyado encima. */
 fn surface(world: vec3f, up: vec3f, plane: vec2f, pixel: vec2f, first: vec4f, first_relief: vec4f, gx: vec2f, gy: vec2f) -> vec3f {
   let p = world.xz;
-  let h = board.size.xy;
   let on_top = up.y > 0.5;
   let uv = plane / (BAKED * 2.0) + 0.5;
   let k = board.size.z;
@@ -140,10 +168,18 @@ fn surface(world: vec3f, up: vec3f, plane: vec2f, pixel: vec2f, first: vec4f, fi
   var swap = 0.0;
   var color2 = color;
   var relief2 = relief;
+  if (board.kinds.x > 3.5) {
+    color = patches(color_a, plane, gx, gy);
+    relief = patches(relief_a, plane, gx, gy);
+  }
   // La otra mesa sólo hace falta mientras se cambia.
   if (k > 0.0) {
     color2 = textureSampleGrad(color_b, grain_smp, uv, gx / (BAKED * 2.0), gy / (BAKED * 2.0));
     relief2 = textureSampleGrad(relief_b, grain_smp, uv, gx / (BAKED * 2.0), gy / (BAKED * 2.0));
+    if (board.kinds.y > 3.5) {
+      color2 = patches(color_b, plane, gx, gy);
+      relief2 = patches(relief_b, plane, gx, gy);
+    }
     let dissolve = smoothstep(k * 1.4 - 0.4, k * 1.4, relief2.z * 0.35 + vnoise(p * 0.45) * 0.65);
     swap = select(1.0 - dissolve, k, k >= 1.0);
   }
@@ -206,25 +242,31 @@ fn surface(world: vec3f, up: vec3f, plane: vec2f, pixel: vec2f, first: vec4f, fi
 
   var n = up;
   if (on_top) {
-    let t = (relief.xy * 2.0 - 1.0) + vec2f(0.0, micro * 0.05 * close);
+    var t = (relief.xy * 2.0 - 1.0) + vec2f(0.0, micro * 0.05 * close);
+    if (kind > 3.5) {
+      // Los dobleces de haber estado guardada: cruzan toda la mesa.
+      let fold = p - vec2f(21.0 + 0.3 * vnoise(vec2f(p.y * 0.2, 4.0)), -10.5 + 0.3 * vnoise(vec2f(p.x * 0.2, 9.0)));
+      t += fold * exp(-fold * fold * 7.0) * 0.55;
+    }
     n = normalize(vec3f(t.x, 1.0, t.y));
     // Canto redondeado
-    let edge = h - abs(p);
+    let edge = margin(p);
     n = normalize(n + vec3f(sign(p.x) * exp(-edge.x * 5.0), 0.0, sign(p.y) * exp(-edge.y * 5.0)) * 0.9);
     if (woody > 0.0 && min(edge.x, edge.y) < 4.0) { albedo *= 1.0 + 0.7 * exp(-min(edge.x, edge.y) * 3.0) * vnoise(p * vec2f(0.8, 2.0)); }
   }
 
   // La mesa de paño tiene su marco de madera lustrada.
   var frame = 0.0;
-  if (kind > 2.5) {
-    let edge = min(h.x - abs(p.x), h.y - abs(p.y));
+  if (kind > 2.5 && kind < 3.5) {
+    let sides = margin(p);
+    let edge = min(sides.x, sides.y);
     frame = select(1.0, 1.0 - smoothstep(1.7, 1.74, edge), on_top);
     var grain = 0.0;
     if (frame > 0.0) { grain = fibers(vec2f(plane.x * 0.7, plane.y * 9.0), 4); }
     albedo = mix(albedo * (1.0 - 0.6 * exp(-max(edge - 1.74, 0.0) * 4.0)), mix(vec3f(0.030, 0.0105, 0.005), vec3f(0.150, 0.058, 0.024), grain), frame);
     rough = mix(rough, 0.34, frame);
     let bevel = smoothstep(1.45, 1.7, edge);
-    n = normalize(mix(n, normalize(up - vec3f(sign(p.x) * step(h.x - abs(p.x), h.y - abs(p.y)), 0.0, sign(p.y) * step(h.y - abs(p.y), h.x - abs(p.x))) * bevel * 0.7), frame));
+    n = normalize(mix(n, normalize(up - vec3f(sign(p.x) * step(sides.x, sides.y), 0.0, sign(p.y) * step(sides.y, sides.x)) * bevel * 0.7), frame));
   }
 
   if (draped > 0.0) {
@@ -313,11 +355,23 @@ fn surface(world: vec3f, up: vec3f, plane: vec2f, pixel: vec2f, first: vec4f, fi
   let glass = through_glass(p);
   occlusion *= shaded * (1.0 - 0.5 * laid) * glass.y;
   let shadow = sun_shadow(scene, shadow_map, shadow_cmp, world, up, pixel) * glass.x;
-  let woolly = max(select(0.0, 1.0, kind > 1.5) * (1.0 - frame), draped);
+  let woolly = max(select(0.0, 1.0, kind > 1.5 && kind < 3.5) * (1.0 - frame), draped);
   let f = Surface(albedo, rough, n, 0.04 * (1.0 - chalk) * (1.0 - 0.8 * woolly), occlusion);
   var lit = shade(scene, f, world, shadow * mix(1.0, occlusion, 0.55));
   // El pelo del paño y la pelusa de la tela brillan apenas cuando se los mira de costado.
   lit += lit * woolly * 0.9 * pow(1.0 - max(dot(normalize(scene.eye.xyz - world), n), 0.0), 3.0);
+  if (kind > 3.5 && scene.light_color.w > 0.5) {
+    // El lustre del cuero: la casa y las ventanas, reflejadas donde están de verdad.
+    let view = normalize(scene.eye.xyz - world);
+    let nv = max(dot(view, n), 0.02);
+    let polish = clamp(rough, 0.2, 1.0);
+    let back = reflect(-view, n);
+    // De la ventana derecha entra cielo abierto, frío; del lado de los árboles llega menos y más tibio.
+    let sky_side = mix(vec3f(0.62, 0.60, 0.58), vec3f(1.05, 1.60, 2.20), smoothstep(-0.15, 0.55, back.x + p.x * 0.006));
+    lit += sky_side * reflected(house, smp, living_at(scene, world), back, polish, vec4f(board.glass_look.zw, 0.0, 0.0)) * mirror_share(vec3f(0.045), polish, nv) * mix(0.35, 1.0, occlusion) * (1.0 - chalk);
+    // El cuero cae por el costado: ahí da la claridad de la pieza, que se pierde hacia abajo.
+    if (!on_top) { lit += albedo * mix(vec3f(0.62, 0.58, 0.50), vec3f(0.50, 0.58, 0.70), 0.5 + 0.5 * up.x) * exp(world.y * 0.35) * (0.8 + 0.4 * vnoise(vec2f(plane.x * 0.5, world.y * 0.3))); }
+  }
   lit *= 1.0 - 0.74 * ghost;
   let side = select(board.hover.y, board.hover.x, p.x < 0.0);
   lit *= 1.0 + side * 0.16 * smoothstep(0.0, 1.2, abs(p.x));
@@ -401,7 +455,7 @@ fn spin(v: vec3f, angle: f32) -> vec3f {
 
   // Lo que entra muy de costado ya no sale por abajo: rebota y trae el salón.
   let trapped = smoothstep(0.80, 0.58, -ray.y);
-  let bounced = room(vec3f(ray.x, -ray.y, ray.z), 0.10) * scene.light.w * mix(0.4, 1.0, shadow) * 0.62 + under * 0.70;
+  let bounced = room(scene, in.world, vec3f(ray.x, -ray.y, ray.z), 0.10) * scene.light.w * mix(0.4, 1.0, shadow) * 0.62 + under * 0.70;
   under = mix(under, bounced, trapped);
   under *= 1.0 + flutes * (0.34 * rib + 0.55 * smoothstep(0.72, 1.0, rib));
   // La muesca es una canaleta: el fondo deja pasar todo y los costados se van a oscuro.

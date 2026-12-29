@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { SceneStore, arrangement, parseEdits, rearranged, untouched, type Note } from "../src/app/scene-edits.ts";
-import { TROPHY, TROPHY_HALF, Trophy } from "../src/scene/trophy.ts";
+import { SceneStore, arrangement, pageRange, parseEdits, rearranged, restored, untouched, type Note } from "../src/app/scene-edits.ts";
+import { BAR_NAIL, TROPHY_HALF, Trophy } from "../src/scene/trophy.ts";
 import { FRAMES, FRAME_WALL, PENNANTS, WAINSCOT, hang, landmarks, lowest, unhang } from "../src/scene/wall.ts";
 
-const note = (id: string, text: string): Note => ({ id, text, screen: "recepcion", near: "la puerta", point: [-30, 2, -56], at: [0.2, 0.3], window: [1440, 900], created: "2026-12-20T00:00:00.000Z" });
+const note = (id: string, text: string): Note => ({ id, text, screen: "recepcion", room: "bar", near: "la puerta", point: [-30, 2, -56], at: [0.2, 0.3], window: [1440, 900], created: "2026-12-20T00:00:00.000Z" });
 
 test("un banderín soltado en un lugar se ve justo ahí, en cualquier ancho de pantalla", () => {
   for (const shift of [-9, -4.25, 0, 3, 9])
@@ -105,10 +105,31 @@ test("la recepción del teléfono sale de la de la computadora hasta que se la t
   assert.equal(later.light.ambient, 1);
 });
 
+test("cada ambiente se acomoda por su cuenta", () => {
+  const bar = parseEdits({ light: { ambient: 0.31, lamps: 1.66 }, desk: { pad: [0.13, -5.9], page: 0.78 }, phone: { desk: { page: 0.89 } } });
+  // Lo guardado antes de que existiera Saladillo: de día y con la casa apagada.
+  assert.deepEqual(bar.saladillo, untouched().saladillo);
+  assert.deepEqual(bar.saladillo.light, { ambient: 1, lamps: 0 });
+  const desk = { ...bar.saladillo.desk, box: [4, -2] as [number, number] };
+  const moved = parseEdits({ ...bar, ...rearranged(bar, false, { desk }, "saladillo") });
+  assert.deepEqual(arrangement(moved, false, "saladillo").desk.box, [4, -2]);
+  assert.deepEqual([arrangement(moved, false), arrangement(moved, true)], [arrangement(bar, false), arrangement(bar, true)]);
+  // En el teléfono, la luz sale de la de la computadora y los lugares arrancan de fábrica.
+  assert.deepEqual(arrangement(moved, true, "saladillo").desk, untouched().saladillo.desk);
+  const large = pageRange("saladillo", true)[1];
+  const both = parseEdits({ ...moved, ...rearranged(moved, true, { desk: { ...desk, page: large } }, "saladillo") });
+  assert.equal(arrangement(both, true, "saladillo").desk.page, large);
+  assert.deepEqual(arrangement(both, false, "saladillo"), arrangement(moved, false, "saladillo"));
+  // Restablecer uno no toca nada de lo demás.
+  assert.deepEqual({ ...both, ...restored(both, untouched(), true, "saladillo") }, moved);
+  assert.deepEqual({ ...moved, ...restored(moved, untouched(), false, "saladillo") }, bar);
+  assert.deepEqual(({ ...moved, ...restored(moved, untouched(), false, "bar") }).saladillo, moved.saladillo);
+});
+
 test("el cuadro de la partida ganada cuelga arriba de todo lo que se puede colgar", () => {
   const [, half] = TROPHY_HALF;
-  for (const { y, width } of PENNANTS) assert.ok(y + 1.5 < TROPHY.y - half, `banderín de ${width}`);
-  for (const frame of FRAMES) assert.ok(frame.y + frame.height / 2 + frame.rail < TROPHY.y - half, frame.label);
+  for (const { y, width } of PENNANTS) assert.ok(y + 1.5 < BAR_NAIL[1] - half, `banderín de ${width}`);
+  for (const frame of FRAMES) assert.ok(frame.y + frame.height / 2 + frame.rail < BAR_NAIL[1] - half, frame.label);
 });
 
 test("al colgarlo se endereza, se prende la lámpara y recién ahí se escribe", () => {

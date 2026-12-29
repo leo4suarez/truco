@@ -19,6 +19,8 @@ export interface EffectBank {
   /** Un fósforo que cae en el cenicero, y el cenicero cuando se apoya. */
   clink: Float32Array[];
   ashtray: Float32Array[];
+  /** Lo mismo con porotos: contra la mesa pelada, sobre tela, y contra el vidrio. Uno que sale de la cazuela y otro que vuelve; y la cazuela que se apoya. */
+  bean: Record<"wood" | "cloth" | "glass" | "take" | "back" | "bowl", Float32Array[]>;
   /** Mantel arrastrado sobre la madera. */
   cloth: Float32Array[];
   /** Tapa de la libreta que da la vuelta. */
@@ -172,6 +174,78 @@ const glassDown = (rand: () => number, seed: number) => {
   return tape(air(blend(span, [ring(base, plank(rand).filter(([f]) => f < 1500)), 1], [ring(base, glass(rand, 1180, 22)), 0.55]), 0.09, seed), 0.6, 1.6, 6000);
 };
 
+/** Un poroto seco: macizo y chiquito. No canta como el palito: hace un toque corto, opaco, casi sin cola. */
+const pebble = (rand: () => number, base = 2300): Mode[] =>
+  [1, 1.58, 2.24, 3.1].map((ratio, i) => [base * (0.86 + 0.28 * rand()) * ratio, 0.8 / (i + 1), 4.5 + 3 * rand()]);
+
+/** Barro cocido: suena un poco, ronco, y se apaga porque está lleno. */
+const pottery = (rand: () => number, q: number): Mode[] =>
+  [1, 1.49, 2.27, 2.94, 3.86, 5.1].map((ratio, i) => [610 * ratio * (0.95 + 0.1 * rand()), (0.6 + 0.4 * rand()) / (1 + 0.4 * i), q * (0.8 + 0.4 * rand())]);
+
+/** Cae, pica una o dos veces cada vez más seguido y se acuesta: pesa más que un fósforo, y la tabla se entera. */
+const beanOnWood = (rand: () => number, seed: number) => {
+  const span = 0.36;
+  const force = seconds(span);
+  touch(force, 0.001, 0.42 + 0.14 * rand(), 1, 0.45, rand);
+  let [t, f, gap] = [0.001, 0.34, 0.03 + 0.012 * rand()];
+  for (let i = 0; i < 3; i++) {
+    t += gap;
+    gap *= 0.55;
+    touch(force, t, 0.4 + 0.2 * rand(), f, 0.5, rand);
+    f *= 0.45;
+  }
+  return tape(air(blend(span, [ring(force, plank(rand)), 1.25], [ring(force, pebble(rand)), 1.3], [force, 0.22]), 0.1, seed), 0.8, 2, 6400);
+};
+
+const beanOnCloth = (rand: () => number, seed: number) => {
+  const force = seconds(0.32);
+  touch(force, 0.001, 2.4 + 0.8 * rand(), 1, 0.3, rand);
+  touch(force, 0.021 + 0.008 * rand(), 3, 0.22, 0.3, rand);
+  return tape(air(blend(0.32, [ring(force, plank(rand).filter(([f]) => f < 800)), 1], [ring(force, pebble(rand, 1500)), 0.35]), 0.07, seed), 0.68, 1.6, 3600);
+};
+
+const beanOnGlass = (rand: () => number, seed: number) => {
+  const span = 0.34;
+  const force = seconds(span);
+  let [t, f] = [0.001, 1];
+  for (let i = 0; i < 4; i++) {
+    touch(force, t, 0.3 + 0.12 * rand(), f, 0.4, rand);
+    t += (0.036 + 0.02 * rand()) * 0.6 ** i;
+    f *= 0.4 + 0.2 * rand();
+  }
+  return tape(air(blend(span, [ring(force, glass(rand, 1480, 30)), 1.1], [ring(force, pebble(rand)), 0.8], [ring(force, plank(rand).filter(([f]) => f < 900)), 0.3]), 0.08, seed), 0.46, 1.5, 6800);
+};
+
+/** Dedos en la cazuela: los porotos ruedan unos sobre otros. Si `falls`, además cae uno encima. */
+const stir = (rand: () => number, seed: number, falls: boolean) => {
+  const span = 0.4;
+  const beans = seconds(span);
+  const wall = seconds(span);
+  let t = falls ? 0.004 : 0.012;
+  for (let i = 0, count = falls ? 5 : 9; i < count; i++) {
+    const f = falls ? 0.9 * 0.6 ** i : (0.25 + 0.6 * rand() ** 2) * (1 - i / 12);
+    touch(beans, t, 0.45 + 0.3 * rand(), f, 0.5, rand);
+    if (rand() > 0.5) touch(wall, t + 0.002, 0.5, f * 0.6, 0.4, rand);
+    t += falls ? 0.036 * 0.72 ** i + 0.01 * rand() : 0.008 + 0.022 * rand();
+  }
+  return tape(air(blend(span, [ring(beans, pebble(rand, 1900)), 1], [ring(beans, pebble(rand, 2600)), 0.6], [ring(wall, pottery(rand, 9)), 0.7]), 0.09, seed), falls ? 0.5 : 0.4, 1.6, 6200);
+};
+
+/** La cazuela se apoya: el barro ronco, la tabla abajo y los porotos que se acomodan. */
+const bowlDown = (rand: () => number, seed: number) => {
+  const span = 0.46;
+  const base = seconds(span);
+  const beans = seconds(span);
+  touch(base, 0.001, 0.9, 0.5, 0.5, rand);
+  touch(base, 0.022 + 0.008 * rand(), 1.3, 1, 0.5, rand);
+  let t = 0.016;
+  for (let i = 0; i < 10; i++) {
+    t += 0.004 + 0.02 * rand();
+    touch(beans, t, 0.45 + 0.3 * rand(), (0.2 + 0.45 * rand()) * (1 - i / 12), 0.5, rand);
+  }
+  return tape(air(blend(span, [ring(base, plank(rand).filter(([f]) => f < 1500)), 1], [ring(base, pottery(rand, 13)), 0.6], [ring(beans, pebble(rand, 2000)), 0.5]), 0.1, seed), 0.62, 1.6, 5600);
+};
+
 /** Tela que se arrastra sobre la tabla. */
 const drag = (rand: () => number, seed: number) => {
   const span = 0.42;
@@ -269,6 +343,14 @@ export function renderEffects(): EffectBank {
     deck: several(3, deckDown),
     clink: several(5, onGlass),
     ashtray: several(3, glassDown),
+    bean: {
+      wood: several(8, beanOnWood),
+      cloth: several(6, beanOnCloth),
+      glass: several(5, beanOnGlass),
+      take: several(5, (rand, seed) => stir(rand, seed, false)),
+      back: several(5, (rand, seed) => stir(rand, seed, true)),
+      bowl: several(3, bowlDown),
+    },
     cloth: several(3, drag),
     page: several(2, flip),
     knob: several(3, click),

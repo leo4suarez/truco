@@ -1,12 +1,13 @@
 // Lo que comparten la mesa, las cajas y los fósforos: cámara, luz y sombras.
 import { vnoise } from "./noise.wgsl";
+import { measured, mirrored } from "./saladillo-room.wgsl";
 
 export struct Scene {
   view_proj: mat4x4f,
   light_proj: mat4x4f,
   eye: vec4f,            // xyz, w: luz de frente para lo que se muestra en el aire
   light: vec4f,          // xyz hacia la ventana, w intensidad
-  light_color: vec4f,
+  light_color: vec4f,    // rgb, w: 0 en el bar; en el living de Saladillo, 1 más lo que retrocede en la partida
   ambient: vec4f,        // rgb, w tiempo
   shadow: vec4f,         // x: texel, y: tamaño de penumbra, z y w: muestras para buscar qué tapa y para la penumbra
   contact: vec4f,        // rectángulo xz que cubre el mapa de contacto (x0, z0, ancho, alto)
@@ -57,8 +58,12 @@ export fn sun_shadow(s: Scene, map: texture_depth_2d, cmp: sampler_comparison, w
   return lit / taps;
 }
 
-/** La habitación reflejada: penumbra cálida y una ventana alta a la izquierda. */
-export fn room(r: vec3f, rough: f32) -> vec3f {
+/** En qué punto del living cae uno de la mesa. */
+export fn living_at(s: Scene, world: vec3f) -> vec3f { return measured(world + vec3f(0.0, 0.0, s.light_color.w - 1.0)); }
+
+/** La habitación reflejada: en el bar, penumbra cálida y una ventana alta a la izquierda; en Saladillo, las dos ventanas de verdad. */
+export fn room(s: Scene, world: vec3f, r: vec3f, rough: f32) -> vec3f {
+  if (s.light_color.w > 0.5) { return mirrored(living_at(s, world), r, rough, 0.6) * 0.85; }
   let up = smoothstep(-0.3, 1.0, r.y);
   var c = mix(vec3f(0.016, 0.012, 0.009), vec3f(0.115, 0.105, 0.095), up);
   let window = normalize(vec3f(-0.62, 0.52, -0.6));
@@ -122,9 +127,10 @@ export fn shade(s: Scene, f: Surface, world: vec3f, shadow: f32) -> vec3f {
   out += f.albedo * s.ambient.rgb * sky * f.occlusion * falloff(world);
 
   let r = reflect(-v, f.n);
-  let nv = max(dot(f.n, v), 0.0);
+  // Mirando justo de frente el producto puede pasarse de 1 por un pelo, y una potencia de un negativo quema la imagen.
+  let nv = clamp(dot(f.n, v), 0.0, 1.0);
   let fresnel = f.f0 + (max(1.0 - f.rough, f.f0) - f.f0) * pow(1.0 - nv, 5.0);
-  out += room(r, f.rough) * fresnel * f.occlusion * mix(0.35, 1.0, shadow) * s.light.w * 0.33;
+  out += room(s, world, r, f.rough) * fresnel * f.occlusion * mix(0.35, 1.0, shadow) * s.light.w * 0.33;
 
   for (var i = 0; i < 6; i++) {
     let fire = s.fire[i];

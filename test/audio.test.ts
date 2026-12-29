@@ -58,7 +58,7 @@ test("la música no satura, no tiene silencios y el bucle empalma", () => {
 
 test("los efectos y el remate tienen señal sana", () => {
   const bank = renderEffects();
-  for (const sound of [...Object.values(bank.hit).flat(), ...bank.skin, ...bank.take, ...bank.back, ...bank.cloth, ...bank.page, ...bank.knob, ...bank.clink, ...bank.ashtray, bank.strike, bank.crackle, ...renderWin()]) {
+  for (const sound of [...Object.values(bank.hit).flat(), ...bank.skin, ...bank.take, ...bank.back, ...bank.cloth, ...bank.page, ...bank.knob, ...bank.clink, ...bank.ashtray, ...Object.values(bank.bean).flat(), bank.strike, bank.crackle, ...renderWin()]) {
     assert.ok(sound.every((v) => Number.isFinite(v) && Math.abs(v) <= 1));
     assert.ok(rms(sound) > 0.004);
   }

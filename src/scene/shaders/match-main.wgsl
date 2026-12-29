@@ -3,10 +3,9 @@ import { Scene, Surface, sun_shadow, shade, aloft } from "./scene.wgsl";
 import { Match, turn, match_world, crumble } from "./match.wgsl";
 
 struct Style {
-  stick: vec4f,   // color, w: rugosidad
-  stripe: vec4f,  // segundo color, w: cuánta franja
-  head: vec4f,    // color, w: rugosidad
-  shape: vec4f,   // dónde empieza la cabeza, veta, cera
+  stick: vec4f,  // color, w: rugosidad
+  head: vec4f,   // color, w: rugosidad
+  start: f32,    // dónde empieza la cabeza
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read> matches: array<Match>;
@@ -45,16 +44,14 @@ struct Out {
   if (crumble(m, in.local)) { discard; }
   let seed = m.extra.y;
   let wobble = (vnoise(vec2f(in.local.y * 14.0 + seed * 9.0, in.local.z * 14.0)) - 0.5) * 0.02;
-  let head = smoothstep(style.shape.x - 0.004, style.shape.x + 0.004, in.t + wobble);
+  let head = smoothstep(style.start - 0.004, style.start + 0.004, in.t + wobble);
 
   let around = in.local.y * 1.3 + in.local.z;
   let fiber = fibers(vec2f(in.local.x * 1.1 + seed * 50.0, around * 26.0 + seed * 13.0), 3) - 0.5;
   let fleck = smoothstep(0.76, 0.95, vnoise(vec2f(in.local.x * 2.6 + seed * 70.0, around * 34.0)));
-  var stick = style.stick.rgb * (1.0 + (0.62 * fiber - 0.4 * fleck) * style.shape.y + 0.24 * (hash21(vec2f(seed * 977.0, 2.0)) - 0.5) * style.shape.y);
-  let band = step(abs(fract(in.t * 1.12) - 0.5), 0.17 * style.stripe.w);
-  stick = mix(stick, style.stripe.rgb * (1.0 + 0.3 * fiber), band * step(0.001, style.stripe.w));
+  var stick = style.stick.rgb * (1.0 + 0.62 * fiber - 0.4 * fleck + 0.24 * (hash21(vec2f(seed * 977.0, 2.0)) - 0.5));
   // La mezcla de la cabeza moja el palito.
-  stick = mix(stick, stick * style.head.rgb * 1.6, 0.6 * smoothstep(style.shape.x - 0.035, style.shape.x, in.t));
+  stick = mix(stick, stick * style.head.rgb * 1.6, 0.6 * smoothstep(style.start - 0.035, style.start, in.t));
 
   let bumps = vnoise(vec2f(in.t * 95.0 + seed * 20.0, atan2(in.local.z, in.local.y) * 5.0));
   let paste = style.head.rgb * (0.82 + 0.36 * bumps);
@@ -81,8 +78,6 @@ struct Out {
   let ground = smoothstep(-0.02, 0.34, in.world.y);
   let f = Surface(albedo, rough, n, 0.04, mix(0.34, 1.0, mix(ground, 1.0, n.y * 0.5 + 0.5)));
   var lit = shade(scene, f, in.world, shadow) + aloft(scene, f, in.world);
-  // La cera deja pasar algo de luz.
-  lit += albedo * style.shape.z * (1.0 - head) * (1.0 - char_mask) * vec3f(0.24, 0.20, 0.15);
 
   let light = scene.flame[select(3u, 7u, in.id >= 128u)].rgb;
   let ember = exp(-abs(ragged - front) * 34.0) * m.extra.z * step(0.0005, m.burn);

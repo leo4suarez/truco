@@ -8,7 +8,7 @@ import { RATE } from "./synth.ts";
 type Stereo = [Float32Array, Float32Array];
 
 /** Con qué suena cada una de `Stage.things` que no es una caja. */
-const THING: Record<number, string> = { 3: "radio", 4: "deck", 5: "ashtray" };
+const THING: Record<number, string> = { 3: "radio", 4: "deck", 5: "ashtray", 6: "bowl" };
 
 export class TableAudio {
   #ctx = new AudioContext({ latencyHint: "interactive" });
@@ -39,13 +39,19 @@ export class TableAudio {
 
     settings.onChange((_, changed) => {
       if (changed === "sound") this.#effects.gain.setTargetAtTime(settings.value.sound ? 1 : 0, this.#ctx.currentTime, 0.03);
-      if (changed === "music" || changed === "musicVolume") this.#mixMusic(0.25);
+      if (changed === "music" || changed === "musicVolume") {
+        this.#announce();
+        this.#mixMusic(0.25);
+      }
     });
+    this.#announce();
 
+    // Con el dedo el permiso para sonar llega recién al levantarlo: apoyarlo no alcanza, y así pedirlo ahí no sirve.
+    // Después de una llamada o de bloquear el teléfono, Safari lo deja en "interrupted", que no es "suspended".
     const wake = () => {
-      if (this.#ctx.state === "suspended") void this.#ctx.resume();
+      if (this.#ctx.state !== "running") void this.#ctx.resume().catch(() => {});
     };
-    for (const type of ["pointerdown", "keydown"]) addEventListener(type, wake, { capture: true, passive: true });
+    for (const type of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) addEventListener(type, wake, { capture: true, passive: true });
     document.addEventListener("visibilitychange", () => void (document.hidden ? this.#ctx.suspend() : navigator.userActivation?.hasBeenActive && this.#ctx.resume()));
 
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
@@ -60,6 +66,16 @@ export class TableAudio {
     };
   }
 
+  /**
+   * El iPhone toma lo que suena en una página como un ruidito, y con el teléfono en silencio lo calla. Con la radio
+   * prendida se le avisa que es música, y suena igual; a cambio, corta la de otras aplicaciones. Apagada, convive.
+   */
+  #announce(): void {
+    const { music, musicVolume } = this.settings.value;
+    const session = (navigator as { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = music && musicVolume > 0 ? "playback" : "ambient";
+  }
+
   /** Al sentarse a la mesa la música baja; si ahí no hay radio, se apaga. */
   scene(lobby: boolean, radio: boolean): void {
     const presence = lobby ? 1 : radio ? 0.6 : 0;
@@ -68,7 +84,11 @@ export class TableAudio {
     this.#mixMusic(lobby ? 0.7 : 0.45);
   }
 
-  /** Una caja, la radio, el mazo o el cenicero se apoya en otro lado. `thing` es su lugar en `Stage.things`. */
+  get #beans(): boolean {
+    return this.settings.value.counter === "porotos";
+  }
+
+  /** Una caja, la radio, el mazo, el cenicero o la cazuela se apoya en otro lado. `thing` es su lugar en `Stage.things`. */
   rest(thing: number, x: number): void {
     this.#play(THING[thing] ?? "box", 0.85, x);
   }
@@ -105,20 +125,21 @@ export class TableAudio {
     this.#lastHit = now;
     const pack = this.settings.value.soundPack;
     const skin = pack === "bombo" && second;
-    this.#play(skin ? "skin" : pack, 0.25 + force * 0.75, x);
+    const own = this.#beans && pack !== "bombo" ? (pack === "suave" ? "beanCloth" : "beanWood") : pack;
+    this.#play(skin ? "skin" : own, 0.25 + force * 0.75, x);
   }
 
   take(x: number): void {
-    this.#play("take", 0.7, x);
+    this.#play(this.#beans ? "beanTake" : "take", 0.7, x);
   }
 
   back(x: number): void {
-    this.#play("back", 0.8, x);
+    this.#play(this.#beans ? "beanBack" : "back", 0.8, x);
   }
 
-  /** Un fósforo que cae en el cenicero. */
+  /** Lo que cae en el cenicero. */
   clink(force: number, x: number): void {
-    this.#play("clink", 0.2 + force * 0.6, x);
+    this.#play(this.#beans ? "beanGlass" : "clink", 0.2 + force * 0.6, x);
   }
 
   strike(): void {
@@ -174,7 +195,9 @@ export class TableAudio {
     const many = (list: Float32Array[]) => list.map((s) => this.#buffer(s));
     this.#bank = {
       madera: many(bank.hit.madera), bombo: many(bank.hit.bombo), suave: many(bank.hit.suave),
-      skin: many(bank.skin), take: many(bank.take), back: many(bank.back), box: many(bank.box), radio: many(bank.radio), deck: many(bank.deck), clink: many(bank.clink), ashtray: many(bank.ashtray), cloth: many(bank.cloth), page: many(bank.page), knob: many(bank.knob), strike: many([bank.strike]),
+      skin: many(bank.skin), take: many(bank.take), back: many(bank.back), box: many(bank.box), radio: many(bank.radio), deck: many(bank.deck), clink: many(bank.clink), ashtray: many(bank.ashtray),
+      beanWood: many(bank.bean.wood), beanCloth: many(bank.bean.cloth), beanGlass: many(bank.bean.glass), beanTake: many(bank.bean.take), beanBack: many(bank.bean.back), bowl: many(bank.bean.bowl),
+      cloth: many(bank.cloth), page: many(bank.page), knob: many(bank.knob), strike: many([bank.strike]),
     };
     this.#loop(this.#buffer(bank.crackle), this.#fire);
   }

@@ -14,9 +14,10 @@ struct Out { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
 }
 @fragment fn fs(in: Out) -> @location(0) vec4f { return textureSample(src, smp, in.uv); }`;
 
-export function mippedTexture(gpu: Gpu, size: readonly [number, number], label: string): Texture {
+/** Con `layers`, una pila de láminas del mismo tamaño. */
+export function mippedTexture(gpu: Gpu, size: readonly [number, number], label: string, layers = 0): Texture {
   return texture(gpu, {
-    kind: "2d",
+    ...(layers ? { kind: "2d-array", layers } : { kind: "2d" }),
     size,
     format: "rgba8unorm",
     usage: ["texture_binding", "copy_dst", "render_attachment"],
@@ -41,10 +42,11 @@ export function buildMips(gpu: Gpu, tex: Texture): void {
   }
   const linear = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   const encoder = device.createCommandEncoder({ label: "mipmaps" });
-  for (let level = 1; level < tex.mipLevelCount; level++) {
+  const slice = (baseMipLevel: number, baseArrayLayer: number) => tex.createView({ dimension: "2d", baseMipLevel, mipLevelCount: 1, baseArrayLayer, arrayLayerCount: 1 });
+  for (let layer = 0; layer < tex.gpu.depthOrArrayLayers; layer++) for (let level = 1; level < tex.mipLevelCount; level++) {
     const pass = encoder.beginRenderPass({
       colorAttachments: [
-        { view: tex.createView({ baseMipLevel: level, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" },
+        { view: slice(level, layer), loadOp: "clear", storeOp: "store" },
       ],
     });
     pass.setPipeline(pipeline);
@@ -53,7 +55,7 @@ export function buildMips(gpu: Gpu, tex: Texture): void {
       device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: tex.createView({ baseMipLevel: level - 1, mipLevelCount: 1 }) },
+          { binding: 0, resource: slice(level - 1, layer) },
           { binding: 1, resource: linear },
         ],
       }),
@@ -64,7 +66,7 @@ export function buildMips(gpu: Gpu, tex: Texture): void {
   device.queue.submit([encoder.finish()]);
 }
 
-export function upload(gpu: Gpu, image: HTMLCanvasElement | ImageData, tex: Texture, premultipliedAlpha = false): void {
+export function upload(gpu: Gpu, image: HTMLCanvasElement | OffscreenCanvas | ImageBitmap | ImageData, tex: Texture, premultipliedAlpha = false): void {
   const { queue } = gpu.gpu;
   const size = [image.width, image.height] as const;
   // Los píxeles sueltos van tal cual, con el alfa sin mezclar.
@@ -72,9 +74,9 @@ export function upload(gpu: Gpu, image: HTMLCanvasElement | ImageData, tex: Text
   else queue.copyExternalImageToTexture({ source: image }, { texture: tex.gpu, premultipliedAlpha }, size);
 }
 
-export function copyInto(gpu: Gpu, from: Texture, to: Texture): void {
+export function copyInto(gpu: Gpu, from: Texture, to: Texture, layer = 0): void {
   const encoder = gpu.gpu.createCommandEncoder();
   const [width, height] = from.size as readonly [number, number];
-  encoder.copyTextureToTexture({ texture: from.gpu }, { texture: to.gpu }, [width, height]);
+  encoder.copyTextureToTexture({ texture: from.gpu }, { texture: to.gpu, origin: [0, 0, layer] }, [width, height]);
   gpu.gpu.queue.submit([encoder.finish()]);
 }

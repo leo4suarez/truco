@@ -21,10 +21,10 @@ test("en el teléfono cambian de fábrica sólo el tablero, el zoom y el grano, 
   assert.deepEqual([zoom, grain, view], [0.92, 0.1, 15]);
 });
 
-test("la caja y los fósforos de antes pasan a los dos equipos", () => {
+test("la caja de antes pasa a los dos equipos, y la madera del fósforo ya no se elige", () => {
   saved.set("truco:estetica:v1", JSON.stringify({ table: "rustica", box: "patitos", match: "carbon", zoom: 1.2, grain: 0.4 }));
   const { value } = new SettingsStore();
-  const kit = { box: "patitos", match: "carbon", head: "original" };
+  const kit = { box: "patitos", head: "original" };
   assert.deepEqual(value.kits, [kit, kit]);
   assert.equal(value.table, "rustica");
   assert.equal(value.zoom, 0.8);
@@ -33,20 +33,44 @@ test("la caja y los fósforos de antes pasan a los dos equipos", () => {
 test("lo elegido en la segunda versión se respeta, zoom incluido", () => {
   saved.set("truco:estetica:v2", JSON.stringify({ box: "felice", zoom: 0.92 }));
   const { value } = new SettingsStore();
-  assert.deepEqual(value.kits.map((k) => [k.box, k.match]), [["felice", "clasico"], ["felice", "clasico"]]);
+  assert.deepEqual(value.kits.map((k) => k.box), ["felice", "felice"]);
   assert.equal(value.zoom, 0.92);
+});
+
+test("se anota con fósforos hasta que se eligen porotos; algo desconocido no rompe nada", () => {
+  assert.equal(new SettingsStore().value.counter, "fosforos");
+  new SettingsStore().set("counter", "porotos");
+  assert.equal(new SettingsStore().value.counter, "porotos");
+  // Las cajas elegidas no se pierden al pasar a porotos.
+  const store = new SettingsStore();
+  store.dress(1, { box: "gallo" });
+  store.set("boxMode", "centro");
+  store.set("counter", "fosforos");
+  assert.deepEqual([store.value.kits[1].box, store.value.boxMode], ["gallo", "centro"]);
+  saved.set("truco:estetica:v2", JSON.stringify({ counter: "garbanzos" }));
+  assert.equal(new SettingsStore().value.counter, "fosforos");
 });
 
 test("cada equipo se viste por separado y queda guardado", () => {
   const store = new SettingsStore();
   store.dress(1, { head: "verde", box: "parana" });
   assert.deepEqual(store.value.kits[0], DEFAULTS.kits[0]);
-  assert.deepEqual(new SettingsStore().value.kits[1], { box: "parana", match: "clasico", head: "verde" });
+  assert.deepEqual(new SettingsStore().value.kits[1], { box: "parana", head: "verde" });
 });
 
 test("una caja o un color que ya no existe vuelve al de fábrica", () => {
   saved.set("truco:estetica:v2", JSON.stringify({ kits: [{ box: "vieja", match: "cera", head: "negro" }, {}] }));
-  assert.deepEqual(new SettingsStore().value.kits, [{ box: "fragata", match: "cera", head: "original" }, DEFAULTS.kits[1]]);
+  assert.deepEqual(new SettingsStore().value.kits, [DEFAULTS.kits[0], DEFAULTS.kits[1]]);
+});
+
+test("el mazo y la portada quedan guardados, y lo que no existe vuelve al de fábrica", () => {
+  const store = new SettingsStore();
+  store.set("deck", { color: "verde", cased: true });
+  store.set("pad", "gloria");
+  const { deck, pad } = new SettingsStore().value;
+  assert.deepEqual([deck, pad], [{ color: "verde", cased: true }, "gloria"]);
+  saved.set("truco:estetica:v2", JSON.stringify({ deck: { color: "azul", cased: "sí" }, pad: "rivadavia" }));
+  assert.deepEqual([new SettingsStore().value.deck, new SettingsStore().value.pad], [DEFAULTS.deck, DEFAULTS.pad]);
 });
 
 test("los manteles guardados antes de poder girarlos siguen en su lugar", () => {
@@ -77,8 +101,29 @@ test("lo movido y girado en la partida se recuerda; la del menú se mueve en la 
   const none = [0, 0, 0];
   assert.deepEqual(store.value.moved, { "lados-15": [[4, 1, 0], none, none, [3, 0, 1.5]] });
   store.move("lados-15", 4, [-2, 5, 0.3]);
-  assert.deepEqual(new SettingsStore().value.moved["lados-15"], [[4, 1, 0], none, none, [3, 0, 1.5], [-2, 5, 0.3], none]);
+  assert.deepEqual(new SettingsStore().value.moved["lados-15"], [[4, 1, 0], none, none, [3, 0, 1.5], [-2, 5, 0.3], none, none]);
   assert.ok(store.untidy);
   store.tidy();
   assert.ok(!store.untidy);
+});
+
+test("cada ambiente se acuerda de la mesa que se le dejó puesta, y avisa una sola vez", () => {
+  const settings = new SettingsStore();
+  const told: string[] = [];
+  settings.onChange((_, changed) => told.push(changed));
+  settings.lay("rustica");
+  told.length = 0;
+  settings.go("saladillo");
+  assert.deepEqual([settings.value.room, settings.value.table], ["saladillo", "cuero"]);
+  settings.lay("nogal");
+  settings.go("bar");
+  assert.equal(settings.value.table, "rustica");
+  assert.deepEqual(told, ["room", "table", "room"]);
+  const again = new SettingsStore();
+  assert.deepEqual([again.value.room, again.value.table, again.value.kept.saladillo], ["bar", "rustica", "nogal"]);
+});
+
+test("un ambiente que no existe se abre en el bar", () => {
+  saved.set("truco:estetica:v2", JSON.stringify({ room: "quincho" }));
+  assert.equal(new SettingsStore().value.room, "bar");
 });

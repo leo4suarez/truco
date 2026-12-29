@@ -4,11 +4,13 @@
 import type { Side } from "../app/rules.ts";
 import { PAGE } from "./cover.ts";
 import { handWrite } from "./handwriting.ts";
-import { Spring, clamp } from "./math.ts";
+import { Spring, clamp, type V3 } from "./math.ts";
 import { BACK } from "./wall.ts";
 
-/** Dónde cuelga: el centro, arriba de los cuadros que se pueden mover. */
-export const TROPHY = { x: 0, y: 30, z: BACK + 0.4, mat: 0.75, lip: 0.14, rail: 0.75 };
+/** Lo que ocupan el paño, el filete y la varilla del marco. */
+export const TROPHY = { mat: 0.75, lip: 0.14, rail: 0.75 };
+/** Dónde cuelga en el bar: el centro, arriba de los cuadros que se pueden mover. */
+export const BAR_NAIL: V3 = [0, 30, BACK + 0.4];
 /** Medio ancho y medio alto, con el marco. */
 export const TROPHY_HALF = [PAGE.width, PAGE.height].map((v) => v / 2 + TROPHY.mat + TROPHY.lip + TROPHY.rail) as [number, number];
 /** Lo que sobresale la lámpara por arriba del marco. */
@@ -31,6 +33,8 @@ const LIGHT = 0.5;
 const WRITE = [1.05, 3.1] as const;
 
 export class Trophy {
+  /** El centro del cuadro, en la pared del ambiente en el que se está. */
+  at: V3 = BAR_NAIL;
   /** Cuánto está torcido, en radianes, alrededor del clavo. */
   readonly tilt = new Spring(0, 1.05, 0.2);
   readonly lamp = new Spring(0, 0.4);

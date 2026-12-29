@@ -80,11 +80,14 @@ export class Ribbon {
     this.#dirty = true;
   }
 
-  step(dt: number): boolean {
+  /** `waits`: todavía no es momento de desenrollarse. */
+  step(dt: number, waits = false): boolean {
     const springs = [this.unroll, this.#x, this.#z, this.#scale, this.#half];
+    // Se enrolla más rápido de lo que se abre: no tiene que quedar en el camino de lo que cruza la mesa.
+    this.unroll.response = this.unroll.target ? 0.72 : 0.34;
     const moving = springs.some((s) => !s.settled(1e-3));
     if (moving) this.#dirty = true;
-    for (const s of springs) s.step(dt);
+    for (const s of springs) if (!(waits && s === this.unroll && s.target > s.value)) s.step(dt);
     return moving;
   }
 

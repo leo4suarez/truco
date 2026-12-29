@@ -1,7 +1,9 @@
 // Cámara orbital con resortes. En juego encuadra el tablero dentro del espacio que dejan los paneles.
 
+import type { RoomId } from "../app/settings.ts";
 import type { Rect } from "./layout.ts";
 import { Spring, add, clamp, cross, dot, lookAt, mul, normalize, perspective, scale, sub, type M4, type V3 } from "./math.ts";
+import { Orbit } from "./orbit.ts";
 
 export interface Shot {
   target: V3;
@@ -28,7 +30,20 @@ export function lobbyShot(aspect: number, inset: number, zoom = 1): Shot {
   return { target: [inset * distance * Math.tan(fov / 2) * aspect, 5.7 / zoom, 0.2], azimuth: 0, elevation: 13 * DEG, distance, fov };
 }
 
+/** El living entero, como se lo ve sentado a la mesa: la chimenea al medio y las dos ventanas. Con el teléfono parado, la chimenea arriba. */
+export function livingShot(aspect: number, inset: number, zoom = 1): Shot {
+  const tall = clamp((1.3 - aspect) / 0.8);
+  const fov = (46 + 18 * tall) * DEG;
+  const distance = (29 + 13 * tall) / zoom;
+  return { target: [inset * distance * Math.tan(fov / 2) * aspect, 9 + tall, 0], azimuth: 0, elevation: 0.055 + 0.125 * tall, distance, fov };
+}
+
+/** El encuadre del menú en cada ambiente. */
+export const menuShot = (room: RoomId, aspect: number, inset: number, zoom = 1): Shot => (room === "bar" ? lobbyShot : livingShot)(aspect, inset, zoom);
+
 export class Camera {
+  /** Lo que la persona giró la escena, por encima del encuadre. */
+  readonly orbit = new Orbit();
   readonly tx = new Spring(0, 0.95);
   readonly ty = new Spring(0, 0.95);
   readonly tz = new Spring(0, 0.95);
@@ -46,7 +61,11 @@ export class Camera {
   viewProj: M4 = new Float32Array(16);
   aspect = 1.6;
 
-  to(shot: Shot, response: number): void {
+  /**
+   * `trip`: 1 de la recepción a la mesa de juego, −1 de vuelta. De ida primero sube y después se aleja; de vuelta se
+   * acerca desde arriba y recién ahí baja. Así pasa por encima de la mesa, sin irse para atrás ni al ras.
+   */
+  to(shot: Shot, response: number, trip: 1 | 0 | -1 = 0): void {
     this.tx.target = shot.target[0];
     this.ty.target = shot.target[1];
     this.tz.target = shot.target[2];
@@ -58,6 +77,9 @@ export class Camera {
       s.response = response;
       if (response === 0) s.snap(s.target);
     }
+    if (!trip) return;
+    this.elevation.response *= trip > 0 ? 0.82 : 1.12;
+    for (const s of [this.distance, this.fov]) s.response *= trip > 0 ? 1.1 : 0.84;
   }
 
   get #main(): Spring[] {
@@ -67,15 +89,16 @@ export class Camera {
   step(dt: number): boolean {
     const springs = [...this.#main, this.swayX, this.swayY];
     for (const s of springs) if (s.response > 0) s.step(dt);
+    const turning = this.orbit.step(dt);
     this.update();
-    return springs.some((s) => !s.settled(4e-4));
+    return springs.some((s) => !s.settled(4e-4)) || turning;
   }
 
   update(): void {
     const target: V3 = [this.tx.value, this.ty.value, this.tz.value];
-    const a = this.azimuth.value + this.swayX.value;
-    const e = clamp(this.elevation.value + this.swayY.value, 0.05, 1.5);
-    const d = this.distance.value;
+    const a = this.azimuth.value + this.swayX.value + this.orbit.x.value;
+    const e = clamp(this.elevation.value + this.swayY.value + this.orbit.y.value, 0.03, 1.5);
+    const d = this.distance.value * Math.exp(-this.orbit.zoom.value);
     this.eye = add(target, [Math.sin(a) * Math.cos(e) * d, Math.sin(e) * d, Math.cos(a) * Math.cos(e) * d]);
     this.forward = normalize(sub(target, this.eye));
     this.right = normalize(cross(this.forward, [0, 1, 0]));

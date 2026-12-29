@@ -114,7 +114,7 @@ export function hems(shot: Shot, aspect: number, right: number, layout: Layout |
       { a: [share(back, 0.27), back], b: [Math.max(11.4, share(4, 0.2)), 4] },
     ];
   }
-  const { names, slots, boxes, boxMode } = layout;
+  const { names, slots, boxes, source } = layout;
   const spots = slots[1];
   const bottom = Math.max(...spots.map((s) => s.z)) + 2.4;
   const column = Math.max(...spots.map((s) => s.x)) + 2.4;
@@ -126,8 +126,8 @@ export function hems(shot: Shot, aspect: number, right: number, layout: Layout |
 
   // Abajo, la caja de la derecha entra apoyada sobre la tela si tiene lugar al costado.
   const box = boxes[1];
-  const beside = boxMode === "lados" && box.z < bottom;
-  const low = beside ? box.x - 3.9 : boxMode === "lados" ? box.x + 3.4 : column + 1.4;
+  const beside = source === "lados" && box.z < bottom;
+  const low = beside ? box.x - 3.9 : source === "lados" ? box.x + 3.4 : column + 1.4;
   const lowZ = beside ? box.z : bottom;
   return [
     clear({ a: mix(topLeft, lowLeft, 0.4), b: mix(topLeft, topRight, 0.3) }, [[-ribbon, ribbonZ - 1.6 * names[0].scale], [-ribbon, ribbonZ + 4 * names[0].scale]], 0.6),

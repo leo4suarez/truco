@@ -62,3 +62,45 @@ export fn felt(p: vec2f) -> Wood {
   c += vec3f(0.004, 0.034, 0.024) * smoothstep(0.60, 0.80, nap) * smoothstep(0.4, 0.9, grain);
   return Wood(c, 0.96, 0.045 * nap + 0.010 * grain + 0.05 * cloud);
 }
+
+/** Arrugas de tironear la tela: marcas cortas, casi derechas, cada una con su largo, su giro y su hondura. */
+fn creases(p: vec2f, size: f32, seed: f32) -> f32 {
+  let q = p / size;
+  let cell = floor(q);
+  var h = 0.0;
+  for (var i = -1; i <= 1; i++) {
+    for (var j = -1; j <= 1; j++) {
+      let c = cell + vec2f(f32(i), f32(j));
+      let a = hash21(c + seed);
+      let b = hash21(c + seed + 17.3);
+      let e = hash21(c + seed + 41.7);
+      // Casi todas van para el mismo lado: el del tirón.
+      let turn = 0.28 + (a - 0.5) * 1.5 + select(0.0, 1.2, e > 0.78);
+      let d = q - c - vec2f(b, hash21(c + seed + 29.1));
+      let along = d.x * cos(turn) + d.y * sin(turn);
+      let across = d.y * cos(turn) - d.x * sin(turn) + 0.10 * sin(along * 2.4 + a * 6.0);
+      let reach = 0.45 + 0.55 * b;
+      let fade = 1.0 - smoothstep(reach * 0.25, reach, abs(along));
+      let width = 0.045 + 0.06 * e;
+      let ridge = exp(-pow(across / width, 2.0)) - 0.55 * exp(-pow((across - width * 1.9) / (width * 1.2), 2.0));
+      h += ridge * fade * (0.35 + 0.65 * hash21(c + seed + 53.9));
+    }
+  }
+  return h;
+}
+
+/** Cuerina marrón oscura, tirada sobre la mesa: poros finos, arrugas de tironearla y dobleces de haber estado guardada. */
+export fn leather(p: vec2f) -> Wood {
+  let cloud = fbm(p * vec2f(0.09, 0.12) + 8.0, 4);
+  let worn = fbm(p * 0.42 + 63.0, 4);
+  let wide = creases(p, 17.0, 3.0);
+  let thin = creases(p, 6.4, 71.0);
+  // Lo que queda entre arruga y arruga: abollado, estirado apenas para el lado del tirón.
+  let q = vec2f(p.x * 0.55 + p.y * 0.24, p.y * 0.95 - p.x * 0.30);
+  let crumple = 1.0 - abs(2.0 * fbm(q * 0.9 + 13.0, 3) - 1.0) + 0.5 * (1.0 - abs(2.0 * vnoise(q * 2.6 + 5.0) - 1.0));
+  let swell = vnoise(p * vec2f(0.05, 0.13) + 21.0);
+  let pore = vnoise(p * 15.0) * 0.6 + vnoise(p * 31.0 + 9.0) * 0.4;
+  let tone = clamp(0.36 + 0.34 * (cloud - 0.5) + 0.26 * (worn - 0.5) + 0.26 * (pore - 0.5) + 0.16 * wide + 0.12 * thin, 0.0, 1.0);
+  let c = mix(vec3f(0.0070, 0.0038, 0.0029), vec3f(0.050, 0.0225, 0.0135), tone);
+  return Wood(c, clamp(0.37 + 0.07 * worn + 0.06 * pore, 0.0, 1.0), 0.085 * wide + 0.030 * thin + 0.013 * crumple + 0.006 * pore + 0.55 * swell);
+}

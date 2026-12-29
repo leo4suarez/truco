@@ -28,10 +28,14 @@ cuántos cuadros va el teléfono (`pulso`: `medio` es lo que tarda cada cuadro, 
 compilada trae además un service worker, que arma `vite/offline.ts` con la lista de lo que hay en
 `dist/`: abre sin conexión, pide la página a la red cuando la hay y deja lo demás guardado. Lo que
 guarda una app instalada en el iPhone (nombres, historial, estética) es aparte de lo de Safari.
-No lleva `apple-mobile-web-app-status-bar-style`: con la barra transparente, iOS deja la página 62
-puntos más corta y abajo queda una franja muerta (WebKit 313800 y 336512). Ese modo queda fijo al
-agregar el ícono, así que para cambiarlo hay que borrarlo y volver a agregarlo. Arriba queda la banda
-de la hora, del color de la página, y la escena se funde con ella (`.orilla`).
+Lleva `apple-mobile-web-app-status-bar-style: black-translucent`, así la mesa llega atrás de la hora.
+Con ese modo iOS abre la página más corta que la pantalla y abajo queda una franja muerta (WebKit
+313800 y 336512); la estira si la página mide `100vh`, que es lo que pide `style.css` sólo cuando está
+instalada. El modo queda fijo al agregar el ícono: para cambiarlo hay que borrarlo y agregarlo de nuevo.
+
+**Sonido.** Los navegadores no dejan sonar nada hasta el primer toque, y con el dedo cuenta recién al
+levantarlo. Con la radio prendida la página le avisa al iPhone que lo suyo es música: suena aunque esté
+en modo silencio, y corta la de otras aplicaciones. Con la radio apagada respeta el silencio.
 
 ## Cómo se usa
 
@@ -57,6 +61,16 @@ a las buenas se queman las malas; en el último punto se queman las del ganador.
 la partida, la radio abre la música y tocar una caja abre la estética. En el teléfono es igual: el
 mazo va arriba, al medio, y la radio arriba a la derecha.
 
+**Ir y volver.** Entre la recepción y la partida la cámara pasa por encima de la mesa: de ida sube y después
+se aleja; de vuelta se acerca desde arriba y recién ahí baja. Lo que está en una sola de las dos escenas entra y sale
+por su propio costado (`wing`, en `layout.ts`) y los listones y la tiza esperan a que la cámara esté arriba. Se puede
+cambiar de idea a mitad de camino. Con menos movimiento, en vez de viajar se funde a negro.
+
+**Con porotos.** En *Estética*, *Con qué se anota* elige entre fósforos y porotos. Los porotos salen de una cazuela
+de barro que va al medio, se acomodan de a cinco como en un dado y no se queman: al llegar a 15 las malas vuelven
+solas a la cazuela. Todo lo demás es igual (tocar un lado, arrastrar, deshacer en el cenicero), y se puede cambiar
+en medio de la partida sin perder el tanteo.
+
 **Ganar.** La cámara sube a la pared del bar, donde se endereza un cuadro con la hoja de la libreta:
 los nombres, y el resultado que se escribe con lapicera. Abajo quedan *Revancha*, *Salir* y deshacer
 el último punto, que se pueden tocar sin esperar.
@@ -73,13 +87,21 @@ arrastra directamente: con `R` lo gira el mouse y con `D` se saca. Vuelve al ele
 mesa en *Estética*.
 
 **Estética.** Todo cambia en el momento, sobre la mesa que se ve al lado, y queda
-guardado: cinco mesas (nogal, tablones, nogal con mantel a los costados, mantel a cuadros y paño
-verde), zoom (80 % de fábrica; en el teléfono, 115 %), grano de película (20 %; en el teléfono, 10 %), una caja por lado o una grande al
-medio, tablero de a 15 (de fábrica en la computadora) o los 30 a la vista (en el teléfono), y sonidos.
-Cada equipo tiene su desplegable, que en el teléfono arranca cerrado, con
-doce cajas, cuatro fósforos y ocho colores de punta: el fuego arde de ese color. La caja del menú
-queda en el aire para verla de cerca y se gira arrastrándola. Con la caja grande la etiqueta es
-una sola, la del primer equipo, y adentro vienen intercalados los fósforos de los dos.
+guardado: el ambiente, seis mesas (nogal, tablones, nogal con mantel a los costados, mantel a cuadros,
+paño verde y cuero), zoom (80 % de fábrica; en el teléfono, 115 %), grano de película (20 %; en el teléfono, 10 %), con qué se anota (fósforos o
+porotos), tablero de a 15 (de fábrica en la computadora) o los 30 a la vista (en el teléfono), y sonidos.
+Con fósforos se elige primero si va una caja por lado o una grande al medio. Con una por lado, cada equipo tiene su
+desplegable, que en el teléfono arranca cerrado, con doce cajas y ocho colores de punta: el fuego arde de ese color. La caja del menú
+queda en el aire para verla de cerca y se gira arrastrándola. La caja grande tiene
+su propio desplegable, los equipos eligen sólo la punta, y adentro vienen intercalados los fósforos de los dos.
+El mazo va suelto o en su caja, la Casino, y después se elige rojo o verde. La portada del anotador (Fileteado,
+Almacenero, Gloria o Sol de Mayo) se elige sólo desde la recepción.
+
+**Ambientes.** En *Estética* se elige entre el bar y Saladillo: el living de una casa, con su chimenea,
+las dos ventanas, el ropero y la mesa cubierta de cuero, hecho a partir de un video y cuatro fotos. Cada
+ambiente se acuerda de la mesa que se le dejó puesta. En Saladillo la escena se gira, sólo desde el plano
+inicial y hasta donde hay casa: se arrastra donde no hay nada (o desde la tapa de la libreta) y se acerca
+con la rueda o dos dedos.
 
 **Editar la escena.** Mantener apretada la caja del menú, o el botón *Estética*, dos segundos y
 medio corre el anotador y deja la escena sola. En la recepción se regulan la luz ambiente y las
@@ -88,13 +110,17 @@ radio, la caja y la libreta, a los costados y en profundidad. La libreta se agra
 de las puntas de arriba. En la partida se arrastran los listones con los nombres. Un clic en
 cualquier otro lado deja un comentario pinchado ahí. *Restablecer* vuelve a fábrica las
 luces y los lugares, no los comentarios. Se sale con *Listo* o `Esc`.
+En Saladillo se regulan la luz del día y la luz cálida de la casa, y se mueven la radio, la caja y la
+libreta; lo de la pared queda como en la casa. Cada ambiente guarda lo suyo: el bar, suelto en
+`escena.json`; Saladillo, en `saladillo`. En la partida la luz es siempre la de fábrica, para que se lea.
 
 **Editar la recepción del teléfono.** Con `npm run dev`, abrir `http://127.0.0.1:5350/celular.html` en
 la computadora, o achicar la ventana y mantener apretada la caja del menú: muestra el anotador en una
 pantalla de teléfono, ya en el editor. Mueve lo mismo que
 el de la computadora y lo guarda aparte, en `phone` de `escena.json`. Mientras `phone` sea `null`, el
 teléfono usa las luces, los banderines y los cuadros de la computadora; desde el primer cambio va por
-su cuenta. En el teléfono de verdad no se edita.
+su cuenta. Edita el ambiente que esté elegido: para pasar al otro, *Probar*, y en *Estética* se cambia.
+En el teléfono de verdad no se edita.
 
 ## Dónde se guardan los datos
 
@@ -116,7 +142,7 @@ cumpla y crearla en `src/main.ts` en lugar de `LocalHistoryStore`.
   ajustes y guardado. No conoce la pantalla.
 - `src/scene/board.ts` — cada fósforo es un cuerpo: sale de la caja, vuela, rebota, se
   acomoda y se quema. `layout.ts` dice dónde va cada cosa.
-- `src/scene/styles.ts` — cajas, fósforos, puntas y el color de cada fuego. Para sumar
+- `src/scene/styles.ts` — cajas, puntas y el color de cada fuego. Para sumar
   uno alcanza con una entrada acá y su nombre en `src/app/settings.ts`. `wear` es cuánto se gastó
   una caja y `lacquer`, la lámina con las partes que llevan laca. El logo y la hoja de Tres
   Patitos están en vectores al lado de su etiqueta.
@@ -124,11 +150,27 @@ cumpla y crearla en `src/main.ts` en lugar de `LocalHistoryStore`.
   `mesher.ts`. `pennants.ts` dibuja los banderines; `cellar.ts`, la vinoteca: qué hay en cada
   centímetro de los estantes (`SHELVES`), las etiquetas de los vinos y las copas. Su sombra se calcula una vez por
   ancho de pantalla.
+- `horno/` — la casa de Saladillo, y cómo se ilumina. Las formas no salen de una foto: `house.ts` y `figures.ts` la
+  modelan pieza por pieza en las medidas de las fotos, `garden.ts` hace las plantas de afuera y `tracer.cpp`
+  sigue el camino de la luz (seis rebotes, el día y la lámpara por separado) para guardarla en cada vértice, en la
+  pared y en lo que se refleja. Es una herramienta: el juego no la usa, sólo lee `assets/saladillo/living.bin`.
+  Si se cambia algo de la casa hay que volver a hornear, con un compilador de C++ (tarda unos minutos):
+  `HORNO=/tmp/horno node horno/hornear.ts 320`.
+- `src/scene/living.ts` — lee ese archivo (`living-file.ts` dice cómo viene) y lo sube a la placa, recién al elegir
+  Saladillo. `living-materials.wgsl` pinta los materiales, `living-wall.wgsl` la pared de la chimenea y
+  `living-light.wgsl` junta la luz guardada con los reflejos. `saladillo-place.ts` dice dónde queda la casa
+  respecto de la mesa (repetido en `saladillo-room.wgsl`; una prueba los compara).
+- `src/scene/orbit.ts` — girar la escena: va pegada a la mano, sigue con envión y se estira en los bordes.
 - `src/scene/ashtray.ts` — el cenicero y cómo quedan los fósforos adentro. El vidrio, con lo que deforma
   y la luz que junta sobre la mesa, está en `table.wgsl`.
-- `src/scene/props.ts` — la radio, la libreta, el mazo y el cenicero. `cover.ts` es el giro de la tapa, en
-  cuentas puras; `cover-art.ts` la pinta y `curl.wgsl` la dobla. El formulario es HTML de verdad,
-  apoyado sobre la hoja con la misma matriz que la dibuja.
+- `src/scene/beans.ts` — los porotos y la cazuela: sus mallas, cómo se amontonan y cómo quedan en el cenicero.
+- `src/scene/props.ts` — la radio, la libreta, el mazo y el cenicero. `prop.ts` es lo que tienen en común y
+  `parts.ts`, sus materiales. `cover.ts` es el giro de la tapa, en cuentas puras, y `curl.wgsl` la dobla.
+  El formulario es HTML de verdad, apoyado sobre la hoja con la misma matriz que la dibuja.
+- `src/scene/cover-art.ts` — las portadas (`PADS`). Para sumar una: la lámina de 1400 × 1810 y su miniatura en
+  `assets/portadas/`, una entrada acá y su nombre en `settings.ts`.
+- `src/scene/deck.ts` — el mazo, suelto o en su caja, y cómo se da vuelta al cambiarlo. `radio.ts`, la Winco.
+  `showcase.ts` es lo que flota mientras se lo elige: la caja de fósforos y el mazo.
 - `src/scene/trophy.ts` — el cuadro de la partida ganada: cuándo se endereza, se prende y se escribe, y
   cómo se pinta la tinta. El papel lo dibuja `paper.wgsl`, el mismo de la libreta.
 - `src/scene/cloth.ts` — el mantel de los costados: dónde cae, cómo se arrastra y se gira.
@@ -152,6 +194,7 @@ reducido en el sistema, la tapa no gira, los fósforos vuelan menos y el grano q
 
 ## Antes de publicarlo
 
-El logo de la tapa, la marca de la radio, las cajas de fósforos, los escudos y colores de los
-clubes, los nombres y etiquetas de los vinos, las copas, las fotos de los cuadros, la de Maradona y la de la camiseta son de sus dueños. Para uso propio no molesta; para un sitio público hace falta permiso o
+El logo de la tapa, las portadas Almacenero y Gloria, la marca de la radio, la caja Casino, las cajas de fósforos, los escudos y colores de los
+clubes, los nombres y etiquetas de los vinos, las copas, las fotos de los cuadros, la de Maradona y la de la camiseta son de sus dueños. Las texturas de Saladillo salen de fotos
+de una casa particular; los portarretratos están borroneados. Para uso propio no molesta; para un sitio público hace falta permiso o
 cambiarlos. Están en `src/assets/`, en `src/scene/pennants.ts` y en `src/scene/cellar.ts`.

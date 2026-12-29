@@ -1,22 +1,37 @@
 import type { BoardView, Side } from "./rules.ts";
 
-export type TableId = "nogal" | "rustica" | "nogal-mantel" | "mantel" | "pano";
+export const ROOM_IDS = ["bar", "saladillo"] as const;
+/** Dónde está la mesa: el bar, o el living de la casa de Saladillo. */
+export type RoomId = (typeof ROOM_IDS)[number];
+export type TableId = "nogal" | "rustica" | "nogal-mantel" | "mantel" | "pano" | "cuero";
 export const BOX_IDS = ["fragata", "patitos", "parana", "estrellas", "labrador", "yaguarete", "felice", "ranchera", "gallo", "rey", "diablo", "condor"] as const;
 export type BoxId = (typeof BOX_IDS)[number];
-export const MATCH_IDS = ["clasico", "cera", "albiceleste", "carbon"] as const;
-export type MatchId = (typeof MATCH_IDS)[number];
-/** Color de la punta, que también es el del fuego. "original" deja la que trae cada fósforo. */
+/** Color de la punta, que también es el del fuego. */
 export const HEAD_IDS = ["original", "rojo", "amarillo", "verde", "celeste", "azul", "violeta", "rosa"] as const;
 export type HeadId = (typeof HEAD_IDS)[number];
 export type BoxMode = "lados" | "centro";
+export const COUNTER_IDS = ["fosforos", "porotos"] as const;
+/** Con qué se anota. */
+export type CounterId = (typeof COUNTER_IDS)[number];
 export type SoundPack = "madera" | "bombo" | "suave";
 
 /** Con qué anota cada equipo. */
 export interface Kit {
   box: BoxId;
-  match: MatchId;
   head: HeadId;
 }
+
+export const DECK_IDS = ["rojo", "verde"] as const;
+export type DeckId = (typeof DECK_IDS)[number];
+/** El mazo con que se juega: el color del dorso, que es el de la caja, y si está guardado en ella o suelto. */
+export interface Deck {
+  color: DeckId;
+  cased: boolean;
+}
+
+/** La tapa de la libreta. */
+export const PAD_IDS = ["fileteado", "almacenero", "gloria", "sol"] as const;
+export type PadId = (typeof PAD_IDS)[number];
 
 /** Cuánto se arrastró cada una de las tres telas del mantel corrido, en centímetros, y cuánto giró. En la partida y en el menú van por separado. */
 export type Pulls = readonly (readonly [x: number, z: number, turn: number])[];
@@ -26,17 +41,23 @@ export const AT_HOME: Pulls = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
 export type Bare = Readonly<Record<ClothPlace, readonly number[]>>;
 const ALL_LAID: Bare = { partida: [], menu: [] };
 
-/** Cuánto se corrió y cuánto giró cada cosa de la partida desde su lugar: las tres cajas, la radio, el mazo y el cenicero, en ese orden. Cada disposición de la mesa lleva la suya: "lados-15", "centro-30"… */
+/** Cuánto se corrió y cuánto giró cada cosa de la partida desde su lugar: las tres cajas, la radio, el mazo, el cenicero y la cazuela, en ese orden. Cada disposición de la mesa lleva la suya: "lados-15", "centro-30", "cazuela-30"… */
 export type Move = readonly [x: number, z: number, turn: number];
 export type Moves = Readonly<Record<string, readonly Move[]>>;
-export const MOVABLE = 6;
+export const MOVABLE = 7;
 
 export interface Settings {
+  room: RoomId;
   table: TableId;
+  /** La mesa que se dejó puesta en cada ambiente: al volver está la misma. */
+  kept: Readonly<Record<RoomId, TableId>>;
   cloth: Readonly<Record<ClothPlace, Pulls>>;
   bare: Bare;
   moved: Moves;
+  counter: CounterId;
   kits: readonly [Kit, Kit];
+  deck: Deck;
+  pad: PadId;
   boxMode: BoxMode;
   view: BoardView;
   /** 1 es la mesa justa a la pantalla; más grande, más cerca. */
@@ -52,11 +73,16 @@ export interface Settings {
 export const ZOOM = { min: 0.7, max: 1.5 };
 
 export const DEFAULTS: Settings = {
+  room: "bar",
   table: "nogal",
+  kept: { bar: "nogal", saladillo: "cuero" },
   cloth: { partida: AT_HOME, menu: AT_HOME },
   bare: ALL_LAID,
   moved: {},
-  kits: [{ box: "fragata", match: "clasico", head: "original" }, { box: "fragata", match: "clasico", head: "original" }],
+  counter: "fosforos",
+  kits: [{ box: "fragata", head: "original" }, { box: "fragata", head: "original" }],
+  deck: { color: "rojo", cased: false },
+  pad: "fileteado",
   boxMode: "lados",
   view: 15,
   zoom: 0.8,
@@ -77,7 +103,7 @@ const known = <T extends string>(ids: readonly T[], id: unknown, fallback: T): T
 
 function kit(from: Partial<Kit> | undefined): Kit {
   const base = DEFAULTS.kits[0];
-  return { box: known(BOX_IDS, from?.box, base.box), match: known(MATCH_IDS, from?.match, base.match), head: known(HEAD_IDS, from?.head, base.head) };
+  return { box: known(BOX_IDS, from?.box, base.box), head: known(HEAD_IDS, from?.head, base.head) };
 }
 
 function pulls(from: unknown): Pulls {
@@ -101,9 +127,9 @@ function chosen(): Partial<Settings> {
     const saved = localStorage.getItem(KEY);
     // La primera versión guardaba todo junto: de ahí, zoom y grano toman el valor nuevo.
     const { zoom, grain, ...old } = JSON.parse(saved ?? localStorage.getItem(OLD_KEY) ?? "{}");
-    // Antes la caja y los fósforos eran los mismos para los dos.
-    const { box, match, kits = box || match ? [{ box, match }, { box, match }] : undefined, cloth, bare, moved, ...rest } = old;
-    return { ...rest, ...(cloth && { cloth: { partida: pulls(cloth.partida), menu: pulls(cloth.menu) } }), ...(bare && { bare: { partida: taken(bare.partida), menu: taken(bare.menu) } }), ...(moved && { moved: moves(moved) }), ...(kits && { kits: [kit(kits[0]), kit(kits[1])] }), ...(saved && zoom !== undefined && { zoom }), ...(saved && grain !== undefined && { grain }) };
+    // Antes la caja era la misma para los dos, y también se elegía la madera del fósforo: eso ya no cuenta.
+    const { box, match, kits = box ? [{ box }, { box }] : undefined, deck, pad, cloth, bare, moved, room, kept, counter, ...rest } = old;
+    return { ...rest, ...(deck && { deck: { color: known(DECK_IDS, deck.color, DEFAULTS.deck.color), cased: deck.cased === true } }), ...(pad && { pad: known(PAD_IDS, pad, DEFAULTS.pad) }), ...(counter && { counter: known(COUNTER_IDS, counter, DEFAULTS.counter) }), ...(room && { room: known(ROOM_IDS, room, DEFAULTS.room) }), ...(kept && { kept: { ...DEFAULTS.kept, ...kept } }), ...(cloth && { cloth: { partida: pulls(cloth.partida), menu: pulls(cloth.menu) } }), ...(bare && { bare: { partida: taken(bare.partida), menu: taken(bare.menu) } }), ...(moved && { moved: moves(moved) }), ...(kits && { kits: [kit(kits[0]), kit(kits[1])] }), ...(saved && zoom !== undefined && { zoom }), ...(saved && grain !== undefined && { grain }) };
   } catch {
     return {};
   }
@@ -127,14 +153,18 @@ export class SettingsStore {
 
   set<K extends keyof Settings>(key: K, value: Settings[K]): void {
     if (this.#value[key] === value) return;
-    this.#value = { ...this.#value, [key]: value };
-    this.#chosen = { ...this.#chosen, [key]: value };
+    this.#save({ [key]: value }, key);
+  }
+
+  #save(patch: Partial<Settings>, changed: keyof Settings): void {
+    this.#value = { ...this.#value, ...patch };
+    this.#chosen = { ...this.#chosen, ...patch };
     try {
       localStorage.setItem(KEY, JSON.stringify(this.#chosen));
     } catch {
       /* sin almacenamiento, dura lo que dure la pestaña */
     }
-    for (const listener of this.#listeners) listener(this.#value, key);
+    for (const listener of this.#listeners) listener(this.#value, changed);
   }
 
   /** Cambia una parte del juego de un equipo. */
@@ -156,13 +186,19 @@ export class SettingsStore {
     this.pullCloth(place, index, AT_HOME[index]);
   }
 
+  /** Se cambia de ambiente, y con él la mesa por la que se había dejado allá. Avisa una sola vez, como `room`. */
+  go(room: RoomId): void {
+    const { room: from, table, kept } = this.#value;
+    if (room !== from) this.#save({ room, table: kept[room], kept: { ...kept, [from]: table } }, "room");
+  }
+
   /** Elegir la mesa con mantel es volver a ponerlo entero. */
   lay(table: TableId): void {
     if (table === "nogal-mantel") this.set("bare", ALL_LAID);
     this.set("table", table);
   }
 
-  /** Dónde quedó una caja, la radio, el mazo o el cenicero, contado desde su lugar de siempre. */
+  /** Dónde quedó una caja, la radio, el mazo, el cenicero o la cazuela, contado desde su lugar de siempre. */
   move(place: string, index: number, to: Move): void {
     const { moved } = this.#value;
     this.set("moved", { ...moved, [place]: Array.from({ length: MOVABLE }, (_, i) => (i === index ? to : moved[place]?.[i] ?? [0, 0, 0])) });

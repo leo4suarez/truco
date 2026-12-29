@@ -29,6 +29,16 @@ html, body {
   overscroll-behavior: none;
   background: var(--noche);
 }
+/*
+Instalada en un iPhone, la página nace más corta que la pantalla, tanto como mide la barra de la hora, y con `100%`
+queda así: abajo sobra una franja donde no se puede dibujar. Si pide `100vh`, el teléfono la estira a la pantalla
+entera y avisa con un `resize`. En el navegador no va: ahí `100vh` mide más que lo que se ve.
+*/
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    html, body { height: 100vh; }
+  }
+}
 
 body {
   color: var(--tiza);
@@ -67,10 +77,6 @@ h1, h2, h3 { line-height: 1.05; text-wrap: balance; font-weight: 700; }
   transition: opacity 700ms var(--ease-out);
 }
 [data-ready] #escena { opacity: 1; }
-
-/* Si la escena ya llega atrás de la hora, no hace falta. */
-.orilla { display: none; position: fixed; inset: 0 0 auto; height: max(0px, 72px - 2 * var(--arriba)); background: linear-gradient(180deg, var(--noche), rgb(18 12 8 / 0.74) 22%, rgb(18 12 8 / 0.34) 55%, transparent); pointer-events: none; }
-body[data-parado] .orilla { display: block; }
 
 /* ------------------------------------------------------------ botones */
 
@@ -408,10 +414,12 @@ body[data-ready] .escrito { position: absolute; width: 1px; height: 1px; overflo
 .winner-actions > * { min-width: 132px; }
 /* Atrás puede haber cuadros colgados. */
 .winner-actions .secondary { background: rgb(62 46 34 / 0.94); }
+/* En el teléfono la escena llega entera hasta el borde, sin sombra atrás de los botones: el fondo lo trae cada uno. */
+body:not([data-scenic]) .winner::before { content: none; }
+body:not([data-scenic]) .winner-text .quiet { min-height: 44px; padding: 0 16px; border-radius: 10px; background: rgb(62 46 34 / 0.94); color: var(--tiza); }
 /* Con el teléfono acostado no hay alto: los botones van al costado. */
 @media (max-height: 520px) and (orientation: landscape) {
   .winner { align-items: center; justify-items: end; }
-  .winner::before { inset: 0 0 0 auto; width: 320px; height: auto; background: linear-gradient(270deg, rgb(12 8 5 / 0.88), rgb(12 8 5 / 0.62) 60%, transparent); }
   .winner-text { width: 260px; padding: 0 24px 0 0; }
   .winner-text .quiet { text-wrap: balance; }
 }
@@ -473,55 +481,91 @@ body[data-won] .bar { opacity: 0; visibility: hidden; transition: opacity 200ms 
 @media (hover: hover) and (pointer: fine) { .tidy:hover { color: var(--tiza); } }
 .looks legend, .looks h3 { margin-bottom: 8px; color: var(--tiza); font-weight: 600; font-size: 14px; line-height: 1.3; }
 
+.tip { margin-top: -14px; color: var(--tiza-media); font-size: 15px; line-height: 1.35; }
+.tip[hidden] { display: none; }
+img.sample.room { aspect-ratio: 312 / 168; object-fit: cover; }
+
 /* Las muestras van encuadradas: el mismo margen de los cuatro lados. */
 .sample { display: block; width: 100%; height: auto; border-radius: 4px; }
 canvas.sample { aspect-ratio: 312 / 150; object-fit: cover; }
 .sample.box { padding: 0 14px; aspect-ratio: 3 / 1.55; object-fit: contain; }
-.sample.match, .sample.board, .places { background: #5b3d28 var(--madera, none) center / cover; }
-.sample.match { height: 44px; padding: 0 12px; }
+.sample.board, .places { background: #5b3d28 var(--madera, none) center / cover; }
 .sample.board { height: 104px; padding: 7px 0; }
 .sample.head { width: auto; height: 42px; margin: 0 auto; }
-.palito, .raya { stroke: var(--palito); stroke-width: 3.2; }
-.raya { stroke: var(--raya-palito); stroke-dasharray: 5 5; }
+.palito { stroke: #dcb988; stroke-width: 3.2; }
 .punta { fill: var(--punta); }
 .llama { fill: var(--llama); opacity: 0.85; }
 .corazon { fill: var(--corazon); }
-.sample.match g, .sample.board g { filter: drop-shadow(0.6px 1.4px 0.8px rgb(0 0 0 / 0.5)); }
+.sample.board g { filter: drop-shadow(0.6px 1.4px 0.8px rgb(0 0 0 / 0.5)); }
 
-.places { display: flex; align-items: center; justify-content: space-between; height: 72px; padding: 0 10px; }
-.places.centro { justify-content: center; }
-/* Caja abierta: la etiqueta y, asomando, la bandeja con las puntas. */
-.abierta { position: relative; display: block; width: 42px; filter: drop-shadow(0 2px 2px rgb(0 0 0 / 0.5)); }
-.centro .abierta { width: 70px; margin-right: 20px; }
-.abierta img { position: relative; display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 1px; }
-.abierta i {
-  position: absolute;
-  inset: 1px -13px 1px auto;
-  width: 30px;
-  border: 1.5px solid #cfc6b4;
+/* Un naipe boca abajo, con el tramado, y la caja de la que asoma. */
+.sample.mazo { display: grid; place-items: center; height: 122px; background: #5b3d28 var(--madera, none) center / cover; --alto: 96px; }
+.mazo > * { grid-area: 1 / 1; }
+.mazo > i {
+  height: var(--alto);
+  aspect-ratio: 61 / 95;
+  border: 1px solid var(--papel);
+  border-radius: calc(var(--alto) * 0.045);
   background:
-    radial-gradient(circle at 6px 50%, var(--punta) 1.7px, transparent 2.1px) right 0 top 1px / 9px 5px repeat-y,
-    repeating-linear-gradient(var(--palito) 0 2px, #6b6153 2px 5px) 0 2px;
+    repeating-linear-gradient(45deg, var(--tinta) 0 1.6px, transparent 1.6px 4px),
+    repeating-linear-gradient(-45deg, var(--otra) 0 1.6px, var(--papel) 1.6px 4px);
+  box-shadow: 0 2px 3px rgb(0 0 0 / 0.45);
 }
-.centro .abierta i { inset: 1px -21px 1px auto; }
-.lados .abierta:last-child i { inset: 1px auto 1px -13px; transform: scaleX(-1); }
-/* La caja parada es la misma, girada: la bandeja asoma por arriba. */
-.abierta.parada, .lados .abierta.parada { margin: 0; transform: rotate(-90deg); }
-.lados .abierta.parada:last-child i { inset: 1px -13px 1px auto; transform: none; }
+.mazo.en-caja > i { translate: 0 -9%; }
+.mazo > img { height: calc(var(--alto) * 0.94); width: auto; aspect-ratio: 1001 / 1528; object-fit: cover; object-position: right; border-radius: 1.5px; translate: 0 7%; box-shadow: 0 2px 3px rgb(0 0 0 / 0.45); }
+.mazo > img[hidden] { display: none; }
+.sample.tapa { width: auto; height: 150px; margin: 4px auto 0; border-radius: 3px; box-shadow: 0 2px 5px rgb(0 0 0 / 0.45); }
+
+/* Las cajas cerradas, vistas de arriba y apenas de frente: la etiqueta y, abajo, el canto con el raspador. */
+.places { position: relative; display: flex; align-items: center; justify-content: space-around; height: 104px; padding: 0 6px; }
+.places.centro { justify-content: center; }
+/* La raya de tiza que separa a los equipos. */
+.places.lados::before { content: ""; position: absolute; inset: 12px auto 12px calc(50% - 1px); width: 2px; border-radius: 1px; background: rgb(243 234 217 / 0.55); }
+.cerrada { --ancho: 54px; display: block; width: var(--ancho); filter: drop-shadow(1px 3px 2px rgb(0 0 0 / 0.55)); rotate: -3deg; }
+.cerrada:last-child:not(:first-child) { rotate: 2.5deg; }
+.centro .cerrada { --ancho: 88px; rotate: -1.5deg; }
+.cerrada > span { position: relative; display: block; overflow: hidden; aspect-ratio: 3 / 2; border-radius: 1px 1px 0 0; }
+.cerrada img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cerrada > i { display: block; height: calc(var(--ancho) * 0.17); border-radius: 0 0 1px 1px; background: linear-gradient(rgb(0 0 0 / 0.28), rgb(0 0 0 / 0.12) 30%, rgb(0 0 0 / 0.34)), linear-gradient(var(--canto) 18%, var(--raspador) 18% 84%, var(--canto) 84%); }
+/* La que se lee parada: la imagen viene acostada, con lo de arriba a la derecha. */
+.cerrada.parada { --ancho: 37px; }
+.centro .cerrada.parada { --ancho: 56px; }
+.cerrada.parada > span { aspect-ratio: 2 / 3; }
+.cerrada.parada img { inset: 50% auto auto 50%; width: 150%; height: auto; aspect-ratio: 3 / 2; transform: translate(-50%, -50%) rotate(-90deg); }
+
+.poroto { fill: #ece2cb; stroke: rgb(120 88 48 / 0.35); stroke-width: 0.4; }
+.panza { fill: #b79f76; opacity: 0.55; }
+.brillo { fill: #fff; opacity: 0.75; }
+
+/* Lo que aparece según lo que se eligió arriba entra apenas; al cambiar rápido, sigue desde donde está. */
+.cajas { display: grid; gap: 26px; }
+.cajas, .cajas .fold, .mazo > img {
+  opacity: 1;
+  transition: opacity 200ms var(--ease-out), translate 200ms var(--ease-out);
+  @starting-style { opacity: 0; translate: 0 -4px; }
+}
+.mazo > img { @starting-style { translate: 0 1%; } }
+.que { display: grid; flex: none; place-items: center; width: 48px; height: 38px; margin: -3px 0; }
+.que > img { width: 48px; height: 32px; object-fit: cover; border-radius: 3px; }
+.que > img.parada { width: 42px; height: 28px; rotate: -90deg; }
+.que > .sample.head { height: 38px; }
 
 .kits h3 { margin-bottom: 2px; }
 .fold { border-bottom: 1px solid rgb(243 234 217 / 0.13); interpolate-size: allow-keywords; }
 .fold > summary { display: flex; align-items: center; gap: 12px; padding: 11px 2px; cursor: pointer; list-style: none; }
 .fold > summary::-webkit-details-marker { display: none; }
 .fold > summary:focus-visible { outline: 2px solid var(--oro); outline-offset: 2px; }
-.fold > summary > span:first-of-type { flex: 1; min-width: 0; }
+.fold > summary > span:last-of-type { flex: 1; min-width: 0; }
 .fold strong { display: block; overflow: hidden; font-weight: 600; font-size: 16px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .fold small { display: block; color: var(--tiza-media); font-size: 14px; line-height: 1.3; }
 .fold > summary > .icon { flex: none; color: var(--tiza-media); transition: transform 200ms var(--ease-out); }
 .fold[open] > summary > .icon { transform: rotate(180deg); }
 .fold::details-content { height: 0; overflow: clip; overflow-clip-margin: 6px; transition: height 240ms var(--ease-drawer), content-visibility 240ms allow-discrete; }
 .fold[open]::details-content { height: auto; }
-.kit summary img { flex: none; width: 48px; height: 32px; object-fit: cover; border-radius: 3px; }
+.fold[hidden] { display: none; }
+.kit summary > img { flex: none; width: 48px; height: 32px; object-fit: cover; border-radius: 3px; }
+.libreta summary > img { width: 30px; height: 39px; margin: -3px 9px -4px; border-radius: 2px; }
+.naipes summary .mazo { flex: none; width: 48px; height: 44px; margin: -6px 0; padding: 0; background: none; --alto: 38px; }
 .kit-body { display: grid; gap: 18px; padding: 4px 0 20px; }
 .kit-body legend { color: var(--tiza-media); font-weight: 500; }
 
@@ -663,6 +707,7 @@ body[data-editing] .editor { opacity: 1; visibility: visible; transition: opacit
 .note .primary { padding: 9px 16px 10px; font-size: 16px; }
 
 .editor-panel {
+  --x: -50%;
   position: absolute;
   left: 50%;
   bottom: max(20px, env(safe-area-inset-bottom));
@@ -672,10 +717,12 @@ body[data-editing] .editor { opacity: 1; visibility: visible; transition: opacit
   padding: 18px 20px;
   border-radius: 14px;
   background: rgb(24 16 10 / 0.97);
-  transform: translate(-50%, calc(100% + 40px));
+  transform: translate(var(--x), calc(100% + 40px));
   transition: transform 300ms var(--ease-drawer);
 }
-body[data-editing] .editor-panel { transform: translate(-50%, 0); transition: transform 420ms var(--ease-drawer) 80ms; }
+/* En el living la caja va adelante, al medio: abajo la taparía. */
+body[data-living] .editor-panel { --x: 0px; left: auto; right: max(24px, env(safe-area-inset-right)); top: max(24px, env(safe-area-inset-top)); bottom: auto; transform: translate(0, calc(-100% - 40px)); }
+body[data-editing] .editor-panel { transform: translate(var(--x), 0); transition: transform 420ms var(--ease-drawer) 80ms; }
 .editor-lights { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
 .editor-lights h3 { font-weight: 600; font-size: 15px; line-height: 1.3; }
 .editor-away h3 { margin-bottom: 9px; font-weight: 600; font-size: 15px; line-height: 1.3; }
@@ -737,8 +784,9 @@ body[data-editing] .editor-panel { transform: translate(-50%, 0); transition: tr
   /* Sin deslizar: se apaga y se prende en el lugar. */
   body[data-editing] :is(.lobby-bar, .bar), body[data-looks]:not([data-scenic]) .lobby-bar { transform: none !important; opacity: 0; }
   .tag, .radio { transition-property: opacity, visibility; }
-  .editor-panel, body[data-editing] .editor-panel { transform: translate(-50%, 0); transition: none; }
+  .editor-panel, body[data-editing] .editor-panel { transform: translate(var(--x), 0); transition: none; }
   .toggle input::before, .fold > summary > .icon, .fold::details-content { transition-duration: 0ms; }
+  .cajas, .cajas .fold, .mazo > img { transition-property: opacity; }
 }
 @media (prefers-contrast: more) {
   :root { --tiza-media: var(--tiza); --raya: rgb(243 234 217 / 0.7); }

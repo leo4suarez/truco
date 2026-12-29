@@ -1,6 +1,6 @@
-// Estéticas: mezcla y palito de cada fósforo, y las cajas para elegir.
+// Estéticas: el fósforo, el color de cada punta con su fuego, y las cajas para elegir.
 
-import type { BoxId, HeadId, Kit, MatchId } from "../app/settings.ts";
+import type { BoxId, HeadId, Kit } from "../app/settings.ts";
 import type { Form, Shape } from "./layout.ts";
 import { picture } from "./picture.ts";
 
@@ -11,75 +11,15 @@ const lin = (hex: string): Rgb => {
   return [n >> 16, (n >> 8) & 255, n & 255].map((v) => (v / 255) ** 2.2) as unknown as Rgb;
 };
 
-export interface MatchLook {
-  name: string;
-  /** Para dibujar la muestra en el panel. */
-  swatch: { stick: string; head: string; stripe?: string };
-  mesh: { stick: number; head: number; headLength: number; round: boolean };
-  stick: Rgb;
-  stickRough: number;
-  stripe: Rgb;
-  stripes: number;
-  head: Rgb;
-  headRough: number;
-  grain: number;
-  wax: number;
-}
-
-export const MATCHES: Record<MatchId, MatchLook> = {
-  clasico: {
-    name: "Clásico",
-    swatch: { stick: "#dcb988", head: "#b8281c" },
-    mesh: { stick: 0.125, head: 0.2, headLength: 0.125, round: false },
-    stick: lin("#d9b27c"),
-    stickRough: 0.72,
-    stripe: [0, 0, 0],
-    stripes: 0,
-    head: lin("#b0261b"),
-    headRough: 0.62,
-    grain: 1,
-    wax: 0,
-  },
-  cera: {
-    name: "De cera",
-    swatch: { stick: "#efe9da", head: "#6d2a1c" },
-    mesh: { stick: 0.1, head: 0.165, headLength: 0.095, round: true },
-    stick: lin("#ece5d3"),
-    stickRough: 0.34,
-    stripe: [0, 0, 0],
-    stripes: 0,
-    head: lin("#74301f"),
-    headRough: 0.45,
-    grain: 0.16,
-    wax: 1,
-  },
-  albiceleste: {
-    name: "Albiceleste",
-    swatch: { stick: "#6fb1dc", head: "#e8b23a", stripe: "#f4f1e8" },
-    mesh: { stick: 0.13, head: 0.2, headLength: 0.12, round: false },
-    stick: lin("#69aeda"),
-    stickRough: 0.55,
-    stripe: lin("#f2eee2"),
-    stripes: 1,
-    head: lin("#e0a52a"),
-    headRough: 0.55,
-    grain: 0.45,
-    wax: 0,
-  },
-  carbon: {
-    name: "Carbón",
-    swatch: { stick: "#2a2522", head: "#ece4d2" },
-    mesh: { stick: 0.125, head: 0.195, headLength: 0.115, round: false },
-    stick: lin("#3a322d"),
-    stickRough: 0.5,
-    stripe: [0, 0, 0],
-    stripes: 0,
-    head: lin("#ece2cc"),
-    headRough: 0.7,
-    grain: 0.8,
-    wax: 0,
-  },
+/** El fósforo de madera de siempre: lo único que se elige es la punta. Medidas en veces su largo; colores, en luz lineal. */
+export const MATCH = {
+  mesh: { stick: 0.125, head: 0.2, headLength: 0.125 },
+  stick: lin("#d9b27c"),
+  stickRough: 0.72,
+  headRough: 0.62,
 };
+/** La mezcla con la que viene, y cómo se la dibuja en el panel. */
+const PASTE = { scene: "#b0261b", swatch: "#b8281c" };
 
 export interface FireInk {
   /** Borde, cuerpo y corazón de la llama; después, la luz que tira sobre la mesa. */
@@ -93,7 +33,7 @@ export interface FireInk {
 
 export interface HeadLook {
   name: string;
-  /** Color de la mezcla. El original lo pone cada fósforo. */
+  /** Color de la mezcla. El original es el de siempre. */
   paste?: string;
   fire: FireInk;
 }
@@ -124,9 +64,9 @@ export const HEADS: Record<HeadId, HeadLook> = {
 };
 
 /** Color de la punta, para dibujarla en el panel. */
-export const headColor = ({ match, head }: Kit): string => HEADS[head].paste ?? MATCHES[match].swatch.head;
+export const headColor = (head: HeadId): string => HEADS[head].paste ?? PASTE.swatch;
 /** Lo mismo, en luz lineal, para la escena. */
-export const headPaste = ({ match, head }: Kit): Rgb => (HEADS[head].paste ? lin(HEADS[head].paste) : MATCHES[match].head);
+export const headPaste = (head: HeadId): Rgb => lin(HEADS[head].paste ?? PASTE.scene);
 
 export const LABEL = { width: 1536, height: 1024 };
 

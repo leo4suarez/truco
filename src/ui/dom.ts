@@ -36,7 +36,7 @@ export const icon = (name: IconName, slashed = false): SVGSVGElement =>
 
 interface Option<T extends string> {
   value: T;
-  label: string;
+  label: string | HTMLElement;
   /** Muestra que va arriba del nombre. */
   sample?: Element;
 }
@@ -61,7 +61,7 @@ export function choice<T extends string>(config: {
     "fieldset",
     { class: `choice ${config.className ?? ""}` },
     h("legend", { class: config.hideLegend ? "oculto" : "" }, config.legend),
-    h("div", { class: "options" }, ...config.options.map((o, i) => h("label", { class: "option" }, inputs[i], o.sample, h("span", {}, o.label)))),
+    h("div", { class: "options" }, ...config.options.map((o, i) => h("label", { class: "option" }, inputs[i], o.sample, typeof o.label === "string" ? h("span", {}, o.label) : o.label))),
   );
   return { el, set: (value) => inputs.forEach((input) => (input.checked = input.value === value)) };
 }
